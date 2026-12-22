@@ -1,0 +1,321 @@
+"""SQLite schema and small, explicit database operations."""
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Callable, Generator
+
+from models import Media, MediaFactory, Notification, Review, User
+
+DEFAULT_DATABASE = Path(__file__).parent / "data" / "media_reviews.db"
+
+SEED_MEDIA = (
+    (101, "The Clockmaker", "movie", "A mystery in a small coastal town.", 2020),
+    (102, "Orbit Station", "movie", "Engineers keep a remote station running.", 2022),
+    (103, "Paper Kingdom", "movie", "A family discovers a forgotten bookshop.", 2019),
+    (201, "Northbound", "web_show", "A group of friends build a life on the road.", 2021),
+    (202, "Kitchen Stories", "web_show", "Local cooks share food and family stories.", 2023),
+    (203, "Signal Lost", "web_show", "A small research team investigates a strange signal.", 2020),
+    (301, "Small Hours", "song", "An acoustic song about a sleepless city.", 2022),
+    (302, "Summer Static", "song", "An upbeat indie-pop track.", 2021),
+    (303, "Quiet River", "song", "A gentle instrumental piano piece.", 2018),
+)
+
+
+class DuplicateReviewError(ValueError):
+    """Raised when a user already reviewed the same media item."""
+
+
+class Database:
+    def __init__(self, path: str | Path = DEFAULT_DATABASE) -> None:
+        self.path = Path(path)
+        self.initialize()
+
+    @contextmanager
+    def _connection(self) -> Generator[sqlite3.Connection, None, None]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 10000")
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    def initialize(self) -> None:
+        with self._connection() as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+
+                CREATE TABLE IF NOT EXISTS media (
+                    id INTEGER PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    category TEXT NOT NULL CHECK (category IN ('movie', 'web_show', 'song')),
+                    description TEXT NOT NULL,
+                    release_year INTEGER NOT NULL CHECK (release_year > 0)
+                );
+
+                CREATE TABLE IF NOT EXISTS reviews (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                    rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+                    comment TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    UNIQUE (user_id, media_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS favorites (
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    PRIMARY KEY (user_id, media_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS notifications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+                    message TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+                    UNIQUE (user_id, review_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_reviews_media_id ON reviews(media_id);
+                CREATE INDEX IF NOT EXISTS idx_reviews_user_id ON reviews(user_id);
+                CREATE INDEX IF NOT EXISTS idx_notifications_user_read
+                    ON notifications(user_id, is_read);
+                """
+            )
+            connection.executemany(
+                """
+                INSERT OR IGNORE INTO media (id, title, category, description, release_year)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                SEED_MEDIA,
+            )
+
+    @staticmethod
+    def _media_from_row(row: sqlite3.Row) -> Media:
+        return MediaFactory.create(
+            row["id"], row["title"], row["category"], row["description"], row["release_year"]
+        )
+
+    @staticmethod
+    def _user_from_row(row: sqlite3.Row) -> User:
+        return User(row["id"], row["name"], row["created_at"])
+
+    @staticmethod
+    def _review_from_row(row: sqlite3.Row) -> Review:
+        return Review(
+            row["id"], row["user_id"], row["media_id"], row["rating"],
+            row["comment"], row["created_at"]
+        )
+
+    def register_user(self, name: str) -> User:
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("User name cannot be empty.")
+        with self._connection() as connection:
+            cursor = connection.execute("INSERT INTO users (name) VALUES (?)", (clean_name,))
+            row = connection.execute("SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)).fetchone()
+            return self._user_from_row(row)
+
+    def get_user(self, user_id: int) -> User | None:
+        with self._connection() as connection:
+            row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._user_from_row(row) if row else None
+
+    def list_users(self) -> list[User]:
+        with self._connection() as connection:
+            rows = connection.execute("SELECT * FROM users ORDER BY id").fetchall()
+            return [self._user_from_row(row) for row in rows]
+
+    def list_media(self) -> list[Media]:
+        with self._connection() as connection:
+            rows = connection.execute("SELECT * FROM media ORDER BY id").fetchall()
+            return [self._media_from_row(row) for row in rows]
+
+    def search_media(self, query: str) -> list[Media]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM media WHERE title LIKE ? COLLATE NOCASE ORDER BY id",
+                (f"%{query}%",),
+            ).fetchall()
+            return [self._media_from_row(row) for row in rows]
+
+    def get_media(self, media_id: int) -> Media | None:
+        with self._connection() as connection:
+            row = connection.execute("SELECT * FROM media WHERE id = ?", (media_id,)).fetchone()
+            return self._media_from_row(row) if row else None
+
+    def submit_review(
+        self,
+        user_id: int,
+        media_id: int,
+        rating: int,
+        comment: str,
+        notification_handler: Callable[[sqlite3.Connection, Review], None] | None = None,
+    ) -> Review:
+        if not 1 <= rating <= 5:
+            raise ValueError("Rating must be between 1 and 5.")
+        clean_comment = comment.strip()
+        with self._connection() as connection:
+            if connection.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
+                raise ValueError(f"User {user_id} was not found.")
+            if connection.execute("SELECT 1 FROM media WHERE id = ?", (media_id,)).fetchone() is None:
+                raise ValueError(f"Media item {media_id} was not found.")
+            try:
+                cursor = connection.execute(
+                    "INSERT INTO reviews (user_id, media_id, rating, comment) VALUES (?, ?, ?, ?)",
+                    (user_id, media_id, rating, clean_comment),
+                )
+            except sqlite3.IntegrityError as error:
+                if "UNIQUE constraint failed: reviews.user_id, reviews.media_id" in str(error):
+                    raise DuplicateReviewError(
+                        f"User {user_id} has already reviewed media item {media_id}."
+                    ) from error
+                raise
+            row = connection.execute("SELECT * FROM reviews WHERE id = ?", (cursor.lastrowid,)).fetchone()
+            review = self._review_from_row(row)
+            if notification_handler is not None:
+                notification_handler(connection, review)
+            return review
+
+    def get_reviews_for_media(self, media_id: int) -> list[Review]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM reviews WHERE media_id = ? ORDER BY created_at DESC, id DESC",
+                (media_id,),
+            ).fetchall()
+            return [self._review_from_row(row) for row in rows]
+
+    def get_reviews_by_user(self, user_id: int) -> list[Review]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM reviews WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+                (user_id,),
+            ).fetchall()
+            return [self._review_from_row(row) for row in rows]
+
+    def get_rating_stats(self, media_id: int) -> tuple[float | None, int]:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT AVG(rating) AS average_rating, COUNT(*) AS review_count "
+                "FROM reviews WHERE media_id = ?",
+                (media_id,),
+            ).fetchone()
+            return row["average_rating"], row["review_count"]
+
+    def get_top_rated(self) -> list[dict[str, object]]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT m.id, m.title, m.category, m.release_year,
+                       AVG(r.rating) AS average_rating, COUNT(r.id) AS review_count
+                FROM media AS m
+                JOIN reviews AS r ON r.media_id = m.id
+                GROUP BY m.id
+                ORDER BY average_rating DESC, review_count DESC, m.title
+                """
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def get_recommendations(self, user_id: int) -> list[dict[str, object]]:
+        with self._connection() as connection:
+            if connection.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
+                raise ValueError(f"User {user_id} was not found.")
+            preferred_rows = connection.execute(
+                """
+                SELECT m.category
+                FROM reviews AS r
+                JOIN media AS m ON m.id = r.media_id
+                WHERE r.user_id = ? AND r.rating >= 4
+                """,
+                (user_id,),
+            ).fetchall()
+            preferred_categories = {row["category"] for row in preferred_rows}
+            prior_row = connection.execute("SELECT AVG(rating) AS average FROM reviews").fetchone()
+            prior = prior_row["average"] or 0
+            candidate_rows = connection.execute(
+                """
+                SELECT m.id, m.title, m.category, m.release_year,
+                       AVG(r.rating) AS average_rating, COUNT(r.id) AS review_count
+                FROM media AS m
+                JOIN reviews AS r ON r.media_id = m.id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM reviews AS own
+                    WHERE own.user_id = ? AND own.media_id = m.id
+                )
+                GROUP BY m.id
+                HAVING COUNT(r.id) >= 2 AND AVG(r.rating) >= 3
+                """,
+                (user_id,),
+            ).fetchall()
+
+        recommendations: list[dict[str, object]] = []
+        prior_strength = 2
+        for row in candidate_rows:
+            count = row["review_count"]
+            average = row["average_rating"]
+            score = (count / (count + prior_strength)) * average + (
+                prior_strength / (count + prior_strength)
+            ) * prior
+            recommendations.append(
+                {
+                    **dict(row),
+                    "score": score,
+                    "preferred_category": row["category"] in preferred_categories,
+                }
+            )
+        recommendations.sort(
+            key=lambda item: (
+                item["preferred_category"],
+                item["score"],
+                item["review_count"],
+            ),
+            reverse=True,
+        )
+        return recommendations
+
+    def add_favorite(self, user_id: int, media_id: int) -> bool:
+        with self._connection() as connection:
+            if connection.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
+                raise ValueError(f"User {user_id} was not found.")
+            if connection.execute("SELECT 1 FROM media WHERE id = ?", (media_id,)).fetchone() is None:
+                raise ValueError(f"Media item {media_id} was not found.")
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO favorites (user_id, media_id) VALUES (?, ?)",
+                (user_id, media_id),
+            )
+            return cursor.rowcount == 1
+
+    def get_notifications(self, user_id: int) -> list[Notification]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+                (user_id,),
+            ).fetchall()
+            return [
+                Notification(
+                    row["id"], row["user_id"], row["review_id"], row["message"],
+                    row["created_at"], bool(row["is_read"])
+                )
+                for row in rows
+            ]
+
+    def mark_notification_read(self, notification_id: int) -> bool:
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "UPDATE notifications SET is_read = 1 WHERE id = ?", (notification_id,)
+            )
+            return cursor.rowcount == 1
