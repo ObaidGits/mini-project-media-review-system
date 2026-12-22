@@ -238,3 +238,5 @@ git merge --no-ff feature/redis-cache
 ```
 
 Repeat with feature branches for concurrency, notifications, and tests as those topics are studied. `.gitignore` excludes local databases, environments, and Python caches; keep `.env` and other secrets untracked.
+
+To practice a basic merge conflict, create two branches from `main`, edit the same README sentence differently on each, and commit both versions. Merge the first branch, then merge the second; Git will mark the conflicting lines with `<<<<<<<`, `=======`, and `>>>>>>>`. Edit the file to keep the intended final text, remove all markers, run `git add README.md`, and complete the merge with `git commit`.
