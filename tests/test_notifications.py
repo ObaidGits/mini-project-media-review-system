@@ -1,0 +1,43 @@
+import pytest
+
+from database import Database
+from services import MediaReviewService
+
+
+def test_favorite_notification_is_persisted_across_database_instances(tmp_path):
+    path = tmp_path / "notifications.db"
+    first_service = MediaReviewService(Database(path))
+    favorite_user = first_service.register_user("Favorite user")
+    reviewer = first_service.register_user("Reviewer")
+    first_service.add_favorite(favorite_user.id, 101)
+
+    first_service.submit_review(reviewer.id, 101, 5, "A new review")
+    notifications = MediaReviewService(Database(path)).get_notifications(favorite_user.id)
+
+    assert len(notifications) == 1
+    assert notifications[0].message == "New 5/5 review for The Clockmaker."
+    assert not notifications[0].is_read
+
+
+def test_notification_can_be_marked_read(service):
+    favorite_user = service.register_user("Favorite user")
+    reviewer = service.register_user("Reviewer")
+    service.add_favorite(favorite_user.id, 101)
+    service.submit_review(reviewer.id, 101, 4, "Good")
+    notification = service.get_notifications(favorite_user.id)[0]
+
+    assert service.mark_notification_read(notification.id)
+    assert service.get_notifications(favorite_user.id)[0].is_read
+    assert not service.mark_notification_read(9999)
+
+
+def test_notification_failure_rolls_back_review(database):
+    user = database.register_user("Rollback user")
+
+    def fail_notification(connection, review):
+        raise RuntimeError("observer failed")
+
+    with pytest.raises(RuntimeError, match="observer failed"):
+        database.submit_review(user.id, 101, 5, "Should roll back", fail_notification)
+
+    assert database.get_reviews_for_media(101) == []
