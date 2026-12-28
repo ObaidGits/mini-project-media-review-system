@@ -27,12 +27,16 @@ class DuplicateReviewError(ValueError):
 
 
 class Database:
+    """Create and query the application's SQLite database."""
+
     def __init__(self, path: str | Path = DEFAULT_DATABASE) -> None:
+        """Select the SQLite file and ensure its schema and sample media exist."""
         self.path = Path(path)
         self.initialize()
 
     @contextmanager
     def _connection(self) -> Generator[sqlite3.Connection, None, None]:
+        """Open a configured SQLite connection and close it after the operation."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
@@ -45,6 +49,7 @@ class Database:
             connection.close()
 
     def initialize(self) -> None:
+        """Create tables and indexes, then insert any missing sample media."""
         with self._connection() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(
@@ -106,22 +111,26 @@ class Database:
 
     @staticmethod
     def _media_from_row(row: sqlite3.Row) -> Media:
+        """Convert a media database row into its category-specific model."""
         return MediaFactory.create(
             row["id"], row["title"], row["category"], row["description"], row["release_year"]
         )
 
     @staticmethod
     def _user_from_row(row: sqlite3.Row) -> User:
+        """Convert a user database row into a User model."""
         return User(row["id"], row["name"], row["created_at"])
 
     @staticmethod
     def _review_from_row(row: sqlite3.Row) -> Review:
+        """Convert a review database row into a Review model."""
         return Review(
             row["id"], row["user_id"], row["media_id"], row["rating"],
             row["comment"], row["created_at"]
         )
 
     def register_user(self, name: str) -> User:
+        """Trim and store a nonempty user name, then return the new user."""
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("User name cannot be empty.")
@@ -131,21 +140,25 @@ class Database:
             return self._user_from_row(row)
 
     def get_user(self, user_id: int) -> User | None:
+        """Find a user by ID, returning None when no matching row exists."""
         with self._connection() as connection:
             row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             return self._user_from_row(row) if row else None
 
     def list_users(self) -> list[User]:
+        """Return all users ordered by their database IDs."""
         with self._connection() as connection:
             rows = connection.execute("SELECT * FROM users ORDER BY id").fetchall()
             return [self._user_from_row(row) for row in rows]
 
     def list_media(self) -> list[Media]:
+        """Return all media items ordered by their IDs."""
         with self._connection() as connection:
             rows = connection.execute("SELECT * FROM media ORDER BY id").fetchall()
             return [self._media_from_row(row) for row in rows]
 
     def search_media(self, query: str) -> list[Media]:
+        """Find media with a case-insensitive partial match in its title."""
         with self._connection() as connection:
             rows = connection.execute(
                 "SELECT * FROM media WHERE title LIKE ? COLLATE NOCASE ORDER BY id",
@@ -154,6 +167,7 @@ class Database:
             return [self._media_from_row(row) for row in rows]
 
     def get_media(self, media_id: int) -> Media | None:
+        """Find a media item by ID, returning None when it is absent."""
         with self._connection() as connection:
             row = connection.execute("SELECT * FROM media WHERE id = ?", (media_id,)).fetchone()
             return self._media_from_row(row) if row else None
@@ -166,6 +180,7 @@ class Database:
         comment: str,
         notification_handler: Callable[[sqlite3.Connection, Review], None] | None = None,
     ) -> Review:
+        """Validate and save one review, invoking its observer before commit."""
         if not 1 <= rating <= 5:
             raise ValueError("Rating must be between 1 and 5.")
         clean_comment = comment.strip()
@@ -192,6 +207,7 @@ class Database:
             return review
 
     def get_reviews_for_media(self, media_id: int) -> list[Review]:
+        """Return a media item's reviews, newest first."""
         with self._connection() as connection:
             rows = connection.execute(
                 "SELECT * FROM reviews WHERE media_id = ? ORDER BY created_at DESC, id DESC",
@@ -200,6 +216,7 @@ class Database:
             return [self._review_from_row(row) for row in rows]
 
     def get_reviews_by_user(self, user_id: int) -> list[Review]:
+        """Return one user's reviews, newest first."""
         with self._connection() as connection:
             rows = connection.execute(
                 "SELECT * FROM reviews WHERE user_id = ? ORDER BY created_at DESC, id DESC",
@@ -208,6 +225,7 @@ class Database:
             return [self._review_from_row(row) for row in rows]
 
     def get_rating_stats(self, media_id: int) -> tuple[float | None, int]:
+        """Return the average rating and review count for one media item."""
         with self._connection() as connection:
             row = connection.execute(
                 "SELECT AVG(rating) AS average_rating, COUNT(*) AS review_count "
@@ -217,6 +235,7 @@ class Database:
             return row["average_rating"], row["review_count"]
 
     def get_top_rated(self) -> list[dict[str, object]]:
+        """Return reviewed media ranked by average rating and review count."""
         with self._connection() as connection:
             rows = connection.execute(
                 """
@@ -231,6 +250,7 @@ class Database:
             return [dict(row) for row in rows]
 
     def get_recommendations(self, user_id: int) -> list[dict[str, object]]:
+        """Rank eligible unreviewed media using user preferences and weighted ratings."""
         with self._connection() as connection:
             if connection.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
                 raise ValueError(f"User {user_id} was not found.")
@@ -288,6 +308,7 @@ class Database:
         return recommendations
 
     def add_favorite(self, user_id: int, media_id: int) -> bool:
+        """Save a user's favorite media item; return False if it already exists."""
         with self._connection() as connection:
             if connection.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
                 raise ValueError(f"User {user_id} was not found.")
@@ -300,6 +321,7 @@ class Database:
             return cursor.rowcount == 1
 
     def get_notifications(self, user_id: int) -> list[Notification]:
+        """Return a user's saved notifications, newest first."""
         with self._connection() as connection:
             rows = connection.execute(
                 "SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC",
@@ -314,6 +336,7 @@ class Database:
             ]
 
     def mark_notification_read(self, notification_id: int) -> bool:
+        """Mark a notification as read and report whether it was found."""
         with self._connection() as connection:
             cursor = connection.execute(
                 "UPDATE notifications SET is_read = 1 WHERE id = ?", (notification_id,)

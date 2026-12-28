@@ -7,24 +7,35 @@ from models import Review
 
 
 class ReviewObserver(Protocol):
+    """Define the callback implemented by review-submission observers."""
+
     def on_review_submitted(self, connection: sqlite3.Connection, review: Review) -> None:
+        """Handle a new review using the database transaction connection."""
         ...
 
 
 class ReviewEventSubject:
+    """Keep observers and notify them when a review is submitted."""
+
     def __init__(self) -> None:
+        """Start with no observers attached."""
         self._observers: list[ReviewObserver] = []
 
     def attach(self, observer: ReviewObserver) -> None:
+        """Register an observer to receive future review events."""
         self._observers.append(observer)
 
     def notify(self, connection: sqlite3.Connection, review: Review) -> None:
+        """Send a review event to each registered observer."""
         for observer in tuple(self._observers):
             observer.on_review_submitted(connection, review)
 
 
 class FavoriteNotificationObserver:
+    """Save a notification for each user who favorited the reviewed media."""
+
     def on_review_submitted(self, connection: sqlite3.Connection, review: Review) -> None:
+        """Insert favorite users' notifications in the review transaction."""
         media = connection.execute(
             "SELECT title FROM media WHERE id = ?", (review.media_id,)
         ).fetchone()

@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class User:
+    """Represent a registered user returned from the database."""
+
     id: int
     name: str
     created_at: str
@@ -12,6 +14,8 @@ class User:
 
 @dataclass(frozen=True)
 class Media:
+    """Represent the shared fields of a movie, web show, or song."""
+
     id: int
     title: str
     category: str
@@ -21,16 +25,22 @@ class Media:
 
 @dataclass(frozen=True)
 class Movie(Media):
+    """Represent a movie media item."""
+
     pass
 
 
 @dataclass(frozen=True)
 class WebShow(Media):
+    """Represent a web-show media item."""
+
     pass
 
 
 @dataclass(frozen=True)
 class Song(Media):
+    """Represent a song media item."""
+
     pass
 
 
@@ -53,6 +63,7 @@ class MediaFactory:
         description: str,
         release_year: int,
     ) -> Media:
+        """Build the media subclass matching a normalized category name."""
         normalized_category = category.strip().lower().replace(" ", "_").replace("-", "_")
         media_type = cls._media_types.get(normalized_category)
         if media_type is None:
@@ -67,6 +78,8 @@ class MediaFactory:
 
 @dataclass(frozen=True)
 class Review:
+    """Represent a user's rating and comment for one media item."""
+
     id: int
     user_id: int
     media_id: int
@@ -77,6 +90,8 @@ class Review:
 
 @dataclass(frozen=True)
 class Notification:
+    """Represent a saved notification about a review."""
+
     id: int
     user_id: int
     review_id: int

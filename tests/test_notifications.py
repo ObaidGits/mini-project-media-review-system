@@ -5,6 +5,7 @@ from services import MediaReviewService
 
 
 def test_favorite_notification_is_persisted_across_database_instances(tmp_path):
+    """Persist favorite notifications so another service instance can read them."""
     path = tmp_path / "notifications.db"
     first_service = MediaReviewService(Database(path))
     favorite_user = first_service.register_user("Favorite user")
@@ -20,6 +21,7 @@ def test_favorite_notification_is_persisted_across_database_instances(tmp_path):
 
 
 def test_notification_can_be_marked_read(service):
+    """Update an existing notification and report a missing ID as false."""
     favorite_user = service.register_user("Favorite user")
     reviewer = service.register_user("Reviewer")
     service.add_favorite(favorite_user.id, 101)
@@ -32,9 +34,11 @@ def test_notification_can_be_marked_read(service):
 
 
 def test_notification_failure_rolls_back_review(database):
+    """Roll back the review transaction when its observer fails."""
     user = database.register_user("Rollback user")
 
     def fail_notification(connection, review):
+        """Simulate an observer failure during review submission."""
         raise RuntimeError("observer failed")
 
     with pytest.raises(RuntimeError, match="observer failed"):

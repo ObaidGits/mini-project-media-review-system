@@ -14,12 +14,16 @@ REQUIRED_COLUMNS = {"user_id", "media_id", "rating", "comment"}
 
 @dataclass(frozen=True)
 class BulkFailure:
+    """Describe a CSV row that could not be processed."""
+
     row_number: int
     reason: str
 
 
 @dataclass
 class BulkResult:
+    """Count bulk-review outcomes and retain details for failed rows."""
+
     successful: int = 0
     failed: int = 0
     skipped: int = 0
@@ -27,13 +31,17 @@ class BulkResult:
 
 
 class BulkReviewProcessor:
+    """Validate a review CSV and submit its rows using worker threads."""
+
     def __init__(self, service: MediaReviewService, max_workers: int = 4) -> None:
+        """Set the service used for submissions and the worker limit."""
         if max_workers < 1:
             raise ValueError("max_workers must be at least one.")
         self.service = service
         self.max_workers = max_workers
 
     def process_file(self, file_path: str | Path) -> BulkResult:
+        """Validate the CSV header, process rows concurrently, and summarize results."""
         with Path(file_path).open("r", encoding="utf-8-sig", newline="") as csv_file:
             reader = csv.DictReader(csv_file)
             if reader.fieldnames is None or not REQUIRED_COLUMNS.issubset(reader.fieldnames):
@@ -60,6 +68,7 @@ class BulkReviewProcessor:
         return result
 
     def _process_row(self, row_number: int, row: dict[str, str | None]) -> tuple[str, str]:
+        """Validate and submit one row, returning its outcome and any explanation."""
         try:
             user_id = self._parse_positive_integer(row.get("user_id"), "user_id", row_number)
             media_id = self._parse_positive_integer(row.get("media_id"), "media_id", row_number)
@@ -78,6 +87,7 @@ class BulkReviewProcessor:
 
     @staticmethod
     def _parse_positive_integer(value: str | None, field_name: str, row_number: int) -> int:
+        """Parse a positive integer field or report its CSV row and field name."""
         if value is None:
             raise ValueError(f"row {row_number}: {field_name} is missing")
         try:

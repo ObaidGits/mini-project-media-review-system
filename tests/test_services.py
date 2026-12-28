@@ -1,4 +1,5 @@
 def test_review_cache_is_populated_used_and_invalidated(service, memory_redis, monkeypatch):
+    """Cache review reads, use the cache on hits, and clear entries after a review."""
     user = service.register_user("Rin")
 
     assert service.get_reviews_for_media(101) == []
@@ -20,6 +21,7 @@ def test_review_cache_is_populated_used_and_invalidated(service, memory_redis, m
 
 
 def test_recommendations_exclude_reviewed_media_and_use_review_count(service):
+    """Exclude already-reviewed and poorly rated items from recommendations."""
     user = service.register_user("Reader")
     first_rater = service.register_user("Rater one")
     second_rater = service.register_user("Rater two")

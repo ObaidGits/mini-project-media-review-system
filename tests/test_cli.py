@@ -16,3 +16,5 @@ def test_cli_reports_missing_user_with_error_exit(tmp_path, capsys):
 
     assert result == 1
     assert "User 99 was not found" in capsys.readouterr().err
+    """Persist a registered user across separate CLI invocations."""
+    """Return an error status and message when a requested user is absent."""

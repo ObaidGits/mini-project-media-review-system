@@ -184,3 +184,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+    """Parse a positive integer or raise an argparse-friendly validation error."""
+    """Create the parser that defines all supported CLI commands."""
+    """Print media records in the CLI's standard display format."""
+    """Print review records in the CLI's standard display format."""
+    """Dispatch the selected CLI operation and print its result."""
+    """Parse command-line arguments and run the selected application command."""
