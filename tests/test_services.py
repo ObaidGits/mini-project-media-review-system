@@ -16,7 +16,7 @@ def test_review_cache_is_populated_used_and_invalidated(service, memory_redis, m
     assert "media-review:reviews:101" not in memory_redis.values
     assert "media-review:rating:101" not in memory_redis.values
 
-    assert [review.rating for review in service.get_reviews_for_media(101)] == [5]
+    assert [review.rating for review in service.get_reviews_for_media(101)] == [5.0]
     assert service.get_media_rating(101) == {"average_rating": 5.0, "review_count": 1}
 
 

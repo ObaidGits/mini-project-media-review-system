@@ -8,6 +8,7 @@ from typing import Callable, Generator
 
 from models import Media, MediaFactory, Notification, Review, User
 from passwords import hash_password, verify_password
+from ratings import normalize_rating
 
 DEFAULT_DATABASE = Path(__file__).parent / "data" / "media_reviews.db"
 
@@ -86,7 +87,7 @@ class Database:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
-                    rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+                    rating REAL NOT NULL CHECK (rating BETWEEN 1 AND 5),
                     comment TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                     UNIQUE (user_id, media_id)
@@ -140,7 +141,7 @@ class Database:
     def _review_from_row(row: sqlite3.Row) -> Review:
         """Convert a review database row into a Review model."""
         return Review(
-            row["id"], row["user_id"], row["media_id"], row["rating"],
+            row["id"], row["user_id"], row["media_id"], float(row["rating"]),
             row["comment"], row["created_at"]
         )
 
@@ -242,13 +243,12 @@ class Database:
         self,
         user_id: int,
         media_id: int,
-        rating: int,
+        rating: float,
         comment: str,
         notification_handler: Callable[[sqlite3.Connection, Review], None] | None = None,
     ) -> Review:
         """Validate and save one review, invoking its observer before commit."""
-        if not 1 <= rating <= 5:
-            raise ValueError("Rating must be between 1 and 5.")
+        clean_rating = normalize_rating(rating)
         clean_comment = comment.strip()
         with self._connection() as connection:
             if connection.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
@@ -258,7 +258,7 @@ class Database:
             try:
                 cursor = connection.execute(
                     "INSERT INTO reviews (user_id, media_id, rating, comment) VALUES (?, ?, ?, ?)",
-                    (user_id, media_id, rating, clean_comment),
+                    (user_id, media_id, clean_rating, clean_comment),
                 )
             except sqlite3.IntegrityError as error:
                 if "UNIQUE constraint failed: reviews.user_id, reviews.media_id" in str(error):

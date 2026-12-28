@@ -42,7 +42,7 @@ class FavoriteNotificationObserver:
         favorites = connection.execute(
             "SELECT user_id FROM favorites WHERE media_id = ?", (review.media_id,)
         ).fetchall()
-        message = f"New {review.rating}/5 review for {media['title']}."
+        message = f"New {review.rating:.1f}/5 review for {media['title']}."
         connection.executemany(
             "INSERT OR IGNORE INTO notifications (user_id, review_id, message) VALUES (?, ?, ?)",
             ((favorite["user_id"], review.id, message) for favorite in favorites),

@@ -83,7 +83,7 @@ class Review:
     id: int
     user_id: int
     media_id: int
-    rating: int
+    rating: float
     comment: str
     created_at: str
 

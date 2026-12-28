@@ -42,7 +42,7 @@ class MediaReviewService:
         """Find one media item by ID, or return None when it is absent."""
         return self.database.get_media(media_id)
 
-    def submit_review(self, user_id: int, media_id: int, rating: int, comment: str) -> Review:
+    def submit_review(self, user_id: int, media_id: int, rating: float, comment: str) -> Review:
         """Save a review, trigger notifications, and invalidate related cache keys."""
         review = self.database.submit_review(
             user_id, media_id, rating, comment, self.review_events.notify
@@ -59,7 +59,10 @@ class MediaReviewService:
         key = f"media-review:reviews:{media_id}"
         cached = self.cache.get_json(key)
         if isinstance(cached, list):
-            return [Review(**review) for review in cached]
+            return [
+                Review(**{**review, "rating": float(review["rating"])})
+                for review in cached
+            ]
         reviews = self.database.get_reviews_for_media(media_id)
         self.cache.set_json(key, [asdict(review) for review in reviews])
         return reviews

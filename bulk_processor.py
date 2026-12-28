@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from database import DuplicateReviewError
+from ratings import normalize_rating
 from services import MediaReviewService
 
 REQUIRED_COLUMNS = {"user_id", "media_id", "rating", "comment"}
@@ -83,9 +84,13 @@ class BulkReviewProcessor:
             if authenticated_user_id is not None and user_id != authenticated_user_id:
                 raise ValueError(f"row {row_number}: user_id must match the logged-in user")
             media_id = self._parse_positive_integer(row.get("media_id"), "media_id", row_number)
-            rating = self._parse_positive_integer(row.get("rating"), "rating", row_number)
-            if not 1 <= rating <= 5:
-                raise ValueError(f"row {row_number}: rating must be between 1 and 5")
+            rating_value = row.get("rating")
+            if rating_value is None:
+                raise ValueError(f"row {row_number}: rating is missing")
+            try:
+                rating = normalize_rating(rating_value)
+            except ValueError as error:
+                raise ValueError(f"row {row_number}: {error}") from error
             comment = row.get("comment")
             if comment is None:
                 raise ValueError(f"row {row_number}: comment is missing")

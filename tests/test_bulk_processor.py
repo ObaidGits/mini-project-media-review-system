@@ -32,6 +32,23 @@ def test_bulk_processing_rejects_missing_required_header(service, tmp_path):
         BulkReviewProcessor(service).process_file(csv_path)
 
 
+def test_bulk_processing_rounds_fractional_ratings(service, tmp_path):
+    """Accept decimal ratings from CSV and round them to one decimal place."""
+    user = service.register_user("Decimal user", "decimal-password")
+    csv_path = tmp_path / "decimal-rating.csv"
+    csv_path.write_text(
+        "user_id,media_id,rating,comment\n"
+        f"{user.id},101,4.25,Fractional rating\n",
+        encoding="utf-8",
+    )
+
+    result = BulkReviewProcessor(service).process_file(csv_path, user.id)
+
+    assert result.successful == 1
+    assert result.failed == 0
+    assert service.get_reviews_for_media(101)[0].rating == 4.3
+
+
 def test_bulk_processing_rejects_concurrent_duplicate_submissions(service, tmp_path):
     """Allow only one concurrent submission for a user/media pair."""
     user = service.register_user("Concurrent user", "concurrent-password")
