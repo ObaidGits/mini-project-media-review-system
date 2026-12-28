@@ -1,11 +1,13 @@
 """SQLite schema and small, explicit database operations."""
 
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Generator
 
 from models import Media, MediaFactory, Notification, Review, User
+from passwords import hash_password, verify_password
 
 DEFAULT_DATABASE = Path(__file__).parent / "data" / "media_reviews.db"
 
@@ -60,6 +62,18 @@ class Database:
                     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                 );
 
+                CREATE TABLE IF NOT EXISTS user_credentials (
+                    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    password_salt TEXT NOT NULL,
+                    password_hash TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    expires_at INTEGER NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS media (
                     id INTEGER PRIMARY KEY,
                     title TEXT NOT NULL,
@@ -99,6 +113,7 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_reviews_user_id ON reviews(user_id);
                 CREATE INDEX IF NOT EXISTS idx_notifications_user_read
                     ON notifications(user_id, is_read);
+                CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
                 """
             )
             connection.executemany(
@@ -129,15 +144,66 @@ class Database:
             row["comment"], row["created_at"]
         )
 
-    def register_user(self, name: str) -> User:
-        """Trim and store a nonempty user name, then return the new user."""
+    def register_user(self, name: str, password: str) -> User:
+        """Store a user and salted password hash, then return the new user."""
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("User name cannot be empty.")
+        password_salt, password_digest = hash_password(password)
         with self._connection() as connection:
             cursor = connection.execute("INSERT INTO users (name) VALUES (?)", (clean_name,))
+            connection.execute(
+                """
+                INSERT INTO user_credentials (user_id, password_salt, password_hash)
+                VALUES (?, ?, ?)
+                """,
+                (cursor.lastrowid, password_salt, password_digest),
+            )
             row = connection.execute("SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)).fetchone()
             return self._user_from_row(row)
+
+    def verify_password(self, user_id: int, password: str) -> bool:
+        """Check a password without exposing stored password hashes."""
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT password_salt, password_hash FROM user_credentials WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            return bool(
+                row
+                and verify_password(password, row["password_salt"], row["password_hash"])
+            )
+
+    def create_session(self, user_id: int, token_hash: str, expires_at: int) -> None:
+        """Save a hashed session token and remove expired sessions."""
+        with self._connection() as connection:
+            connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (int(time.time()),))
+            cursor = connection.execute(
+                """
+                INSERT INTO sessions (token_hash, user_id, expires_at)
+                SELECT ?, id, ? FROM users
+                WHERE id = ? AND EXISTS (
+                    SELECT 1 FROM user_credentials WHERE user_id = users.id
+                )
+                """,
+                (token_hash, expires_at, user_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError(f"User {user_id} has no password-enabled account.")
+
+    def get_session_user(self, token_hash: str, current_time: int) -> int | None:
+        """Return the user for an unexpired session token."""
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?",
+                (token_hash, current_time),
+            ).fetchone()
+            return row["user_id"] if row else None
+
+    def delete_session(self, token_hash: str) -> None:
+        """Revoke a session token by its stored hash."""
+        with self._connection() as connection:
+            connection.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
 
     def get_user(self, user_id: int) -> User | None:
         """Find a user by ID, returning None when no matching row exists."""
@@ -335,10 +401,11 @@ class Database:
                 for row in rows
             ]
 
-    def mark_notification_read(self, notification_id: int) -> bool:
-        """Mark a notification as read and report whether it was found."""
+    def mark_notification_read(self, notification_id: int, user_id: int) -> bool:
+        """Mark a user's notification read and report whether it belonged to them."""
         with self._connection() as connection:
             cursor = connection.execute(
-                "UPDATE notifications SET is_read = 1 WHERE id = ?", (notification_id,)
+                "UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?",
+                (notification_id, user_id),
             )
             return cursor.rowcount == 1

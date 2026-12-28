@@ -17,7 +17,7 @@ def test_seeded_media_uses_factory_types(database):
 
 def test_users_reviews_and_duplicate_constraint(database):
     """Trim user input and enforce one review per user/media pair."""
-    user = database.register_user("  Sam  ")
+    user = database.register_user("  Sam  ", "sam-password")
     assert user.name == "Sam"
     assert database.get_user(user.id) == user
 
@@ -31,7 +31,7 @@ def test_users_reviews_and_duplicate_constraint(database):
 
 def test_database_constraints_reject_invalid_ratings(database):
     """Reject out-of-range ratings in both service and direct SQL paths."""
-    user = database.register_user("Ari")
+    user = database.register_user("Ari", "ari-password")
 
     with pytest.raises(ValueError, match="between 1 and 5"):
         database.submit_review(user.id, 101, 0, "Invalid")
@@ -46,7 +46,7 @@ def test_database_constraints_reject_invalid_ratings(database):
 
 def test_media_search_and_user_listing(database):
     """Search media titles without case sensitivity and list users."""
-    database.register_user("Lee")
+    database.register_user("Lee", "lee-password")
 
     assert [media.id for media in database.search_media("clock")] == [101]
     assert [user.name for user in database.list_users()] == ["Lee"]
@@ -56,7 +56,7 @@ def test_database_can_be_reopened_for_persistent_data(tmp_path):
     """Keep saved user data when the same SQLite file is reopened."""
     path = tmp_path / "persistent.db"
     first = Database(path)
-    user = first.register_user("Pat")
+    user = first.register_user("Pat", "pat-password")
 
     reopened = Database(path)
 

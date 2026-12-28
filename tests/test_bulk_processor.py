@@ -5,7 +5,7 @@ from bulk_processor import BulkReviewProcessor
 
 def test_bulk_processing_isolates_invalid_and_duplicate_rows(service, tmp_path):
     """Count successful, duplicate, and invalid rows independently."""
-    user = service.register_user("Bulk user")
+    user = service.register_user("Bulk user", "bulk-password")
     csv_path = tmp_path / "reviews.csv"
     csv_path.write_text(
         "user_id,media_id,rating,comment\n"
@@ -34,7 +34,7 @@ def test_bulk_processing_rejects_missing_required_header(service, tmp_path):
 
 def test_bulk_processing_rejects_concurrent_duplicate_submissions(service, tmp_path):
     """Allow only one concurrent submission for a user/media pair."""
-    user = service.register_user("Concurrent user")
+    user = service.register_user("Concurrent user", "concurrent-password")
     csv_path = tmp_path / "duplicates.csv"
     csv_path.write_text(
         "user_id,media_id,rating,comment\n"
@@ -47,3 +47,22 @@ def test_bulk_processing_rejects_concurrent_duplicate_submissions(service, tmp_p
     assert result.successful == 1
     assert result.skipped == 11
     assert result.failed == 0
+
+
+def test_authenticated_bulk_import_rejects_other_users_rows(service, tmp_path):
+    """Prevent a logged-in user from importing reviews as someone else."""
+    owner = service.register_user("CSV owner", "owner-password")
+    other = service.register_user("Other user", "other-password")
+    csv_path = tmp_path / "other-user.csv"
+    csv_path.write_text(
+        "user_id,media_id,rating,comment\n"
+        f"{other.id},101,5,Not my review\n",
+        encoding="utf-8",
+    )
+
+    result = BulkReviewProcessor(service).process_file(csv_path, owner.id)
+
+    assert result.successful == 0
+    assert result.failed == 1
+    assert "must match the logged-in user" in result.failures[0].reason
+    assert service.get_reviews_for_media(101) == []

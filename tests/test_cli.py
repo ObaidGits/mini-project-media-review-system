@@ -1,9 +1,12 @@
+from pathlib import Path
+
 from media_review import main
 
 
-def test_cli_register_and_list_users(tmp_path, capsys):
+def test_cli_register_and_list_users(tmp_path, capsys, monkeypatch):
     """Persist a registered user across separate CLI invocations."""
     database_path = str(tmp_path / "cli.db")
+    monkeypatch.setattr("media_review.getpass.getpass", lambda _prompt: "taylor-password")
 
     assert main(["--database", database_path, "--register", "Taylor"]) == 0
     assert "Registered user 1: Taylor" in capsys.readouterr().out
@@ -18,6 +21,83 @@ def test_cli_reports_missing_user_with_error_exit(tmp_path, capsys):
 
     assert result == 1
     assert "User 99 was not found" in capsys.readouterr().err
+
+
+def test_cli_requires_login_for_reviews_and_uses_logged_in_user(
+    tmp_path, capsys, monkeypatch
+):
+    """Require a session before reviews and attribute reviews to that session."""
+    from database import Database
+
+    database_path = str(tmp_path / "auth.db")
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.setattr("media_review.getpass.getpass", lambda _prompt: "alex-password")
+
+    assert main(["--database", database_path, "--register", "Alex"]) == 0
+    result = main(["--database", database_path, "--review", "101", "5", "Great"])
+    assert result == 1
+    assert "Log in first" in capsys.readouterr().err
+
+    assert main(["--database", database_path, "--login", "1"]) == 0
+    assert "Logged in as Alex" in capsys.readouterr().out
+    assert main(["--database", database_path, "--review", "101", "5", "Great"]) == 0
+    assert Database(database_path).get_reviews_for_media(101)[0].user_id == 1
+
+    assert main(["--database", database_path, "--logout"]) == 0
+    assert main(["--database", database_path, "--favorite", "102"]) == 1
+    assert "Log in first" in capsys.readouterr().err
+
+
+def test_cli_rejects_mismatched_registration_passwords(tmp_path, capsys, monkeypatch):
+    """Do not create an account when password confirmation does not match."""
+    from database import Database
+
+    responses = iter(("first-password", "second-password"))
+    monkeypatch.setattr("media_review.getpass.getpass", lambda _prompt: next(responses))
+    database_path = str(tmp_path / "mismatch.db")
+
+    assert main(["--database", database_path, "--register", "Riley"]) == 1
+    assert "Passwords do not match" in capsys.readouterr().err
+    assert Database(database_path).list_users() == []
+
+
+def test_cli_watch_prints_new_notifications_until_interrupted(
+    tmp_path, capsys, monkeypatch
+):
+    """Show arriving notifications in the foreground watcher."""
+    from database import Database
+    from services import MediaReviewService
+
+    database_path = str(tmp_path / "watch.db")
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    database = Database(database_path)
+    favorite_user = database.register_user("Watcher", "watcher-password")
+    reviewer = database.register_user("Reviewer", "reviewer-password")
+    service = MediaReviewService(database)
+    service.add_favorite(favorite_user.id, 101)
+    from sessions import SessionManager
+
+    SessionManager(database).login(favorite_user.id, "watcher-password")
+    waits = 0
+
+    def wait_for_review(interval):
+        """Create a review on the first poll, then stop the watcher."""
+        nonlocal waits
+        assert interval > 0
+        waits += 1
+        if waits == 1:
+            service.submit_review(reviewer.id, 101, 5, "New review")
+        else:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr("media_review.time.sleep", wait_for_review)
+
+    assert main(["--database", database_path, "--watch-notifications"]) == 0
+    output = capsys.readouterr().out
+    assert "New 5/5 review for The Clockmaker." in output
+    assert "Notification watcher stopped." in output
 
 
 def test_cli_status_reports_missing_database_without_creating_it(tmp_path, capsys):
@@ -43,7 +123,9 @@ def test_cli_status_checks_database_and_reports_optional_redis(
     database_path = tmp_path / "status.db"
     Database(database_path)
     monkeypatch.setattr(
-        RedisCache, "check_connection", lambda self: (False, "connection refused")
+        RedisCache,
+        "check_connection",
+        lambda cache: (not isinstance(cache, RedisCache), "connection refused"),
     )
 
     result = main(["--database", str(database_path), "--status"])
@@ -68,7 +150,9 @@ def test_cli_status_reports_missing_seeded_media(tmp_path, capsys, monkeypatch):
     with sqlite3.connect(database_path) as connection:
         connection.execute("DELETE FROM media WHERE id = 101")
     monkeypatch.setattr(
-        RedisCache, "check_connection", lambda self: (True, "reachable")
+        RedisCache,
+        "check_connection",
+        lambda cache: (isinstance(cache, RedisCache), "reachable"),
     )
 
     result = main(["--database", str(database_path), "--status"])

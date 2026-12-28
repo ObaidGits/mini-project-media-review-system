@@ -18,9 +18,9 @@ class MediaReviewService:
         self.review_events = ReviewEventSubject()
         self.review_events.attach(FavoriteNotificationObserver())
 
-    def register_user(self, name: str) -> User:
-        """Register a user and return the saved user record."""
-        return self.database.register_user(name)
+    def register_user(self, name: str, password: str) -> User:
+        """Register a password-protected user and return the saved record."""
+        return self.database.register_user(name, password)
 
     def get_user(self, user_id: int) -> User | None:
         """Find one user by ID, or return None when it does not exist."""
@@ -104,6 +104,6 @@ class MediaReviewService:
         """Return notifications saved for one user."""
         return self.database.get_notifications(user_id)
 
-    def mark_notification_read(self, notification_id: int) -> bool:
-        """Mark one notification as read and report whether it existed."""
-        return self.database.mark_notification_read(notification_id)
+    def mark_notification_read(self, notification_id: int, user_id: int) -> bool:
+        """Mark one of the user's notifications read and report if it existed."""
+        return self.database.mark_notification_read(notification_id, user_id)

@@ -40,7 +40,9 @@ class BulkReviewProcessor:
         self.service = service
         self.max_workers = max_workers
 
-    def process_file(self, file_path: str | Path) -> BulkResult:
+    def process_file(
+        self, file_path: str | Path, authenticated_user_id: int | None = None
+    ) -> BulkResult:
         """Validate the CSV header, process rows concurrently, and summarize results."""
         with Path(file_path).open("r", encoding="utf-8-sig", newline="") as csv_file:
             reader = csv.DictReader(csv_file)
@@ -52,7 +54,9 @@ class BulkReviewProcessor:
         result = BulkResult()
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             futures = {
-                executor.submit(self._process_row, row_number, row): row_number
+                executor.submit(
+                    self._process_row, row_number, row, authenticated_user_id
+                ): row_number
                 for row_number, row in rows
             }
             for future in as_completed(futures):
@@ -67,10 +71,17 @@ class BulkReviewProcessor:
         result.failures.sort(key=lambda failure: failure.row_number)
         return result
 
-    def _process_row(self, row_number: int, row: dict[str, str | None]) -> tuple[str, str]:
+    def _process_row(
+        self,
+        row_number: int,
+        row: dict[str, str | None],
+        authenticated_user_id: int | None,
+    ) -> tuple[str, str]:
         """Validate and submit one row, returning its outcome and any explanation."""
         try:
             user_id = self._parse_positive_integer(row.get("user_id"), "user_id", row_number)
+            if authenticated_user_id is not None and user_id != authenticated_user_id:
+                raise ValueError(f"row {row_number}: user_id must match the logged-in user")
             media_id = self._parse_positive_integer(row.get("media_id"), "media_id", row_number)
             rating = self._parse_positive_integer(row.get("rating"), "rating", row_number)
             if not 1 <= rating <= 5:

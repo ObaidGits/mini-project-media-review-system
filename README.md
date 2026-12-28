@@ -1,6 +1,6 @@
 # Media Review System
 
-This is a small command-line app for reviewing movies, web shows, and songs. You can register users, browse the sample catalogue, rate titles, save favorites, and get recommendations. When someone reviews a title you favorited, the app saves a notification for you to check next time you use the CLI.
+This is a small command-line app for reviewing movies, web shows, and songs. You can register users, browse the sample catalogue, rate titles, save favorites, and get recommendations. Password login protects actions taken for a user. Notifications are saved when someone reviews a title you favorited; you can check them later or run a watcher in a separate terminal.
 
 The app is written in Python. SQLite keeps the permanent data, and Redis can optionally speed up a few reads. The project also uses a factory to create media objects, an observer to create notifications, and worker threads for CSV imports.
 
@@ -39,19 +39,22 @@ If PowerShell prevents environment activation, run `.\.venv\Scripts\python.exe` 
 
 ## Try it
 
-On a new database, register a couple of users, then browse and review a title:
+On a new database, register users and log in. Registration and login ask for passwords without echoing them:
 
 ```powershell
 python media_review.py --register "Alex"
 python media_review.py --register "Sam"
+python media_review.py --login 1
+python media_review.py --whoami
 python media_review.py --list
-python media_review.py --favorite 1 101
-python media_review.py --review 2 101 5 "A great mystery"
-python media_review.py --notification 1
+python media_review.py --favorite 101
+python media_review.py --review 101 5 "A great mystery"
+python media_review.py --notification
 python media_review.py --reviews 101
+python media_review.py --logout
 ```
 
-The review command takes **user ID, media ID, rating, and comment**. IDs 1 and 2 above assume a fresh database; use `--users` to check IDs in an existing one.
+Registration prints the new user's ID; use that ID for `--login`. One active login is selected per database for your operating-system account; sessions last 30 days. User-specific actions use that logged-in user, so you cannot submit reviews or manage notifications as another user. Use `--users` to see account IDs. Existing accounts created before password login was added remain in the database, but cannot log in; create a new password-enabled account to use protected actions.
 
 Useful commands:
 
@@ -61,30 +64,31 @@ Useful commands:
 | List or search titles | `python media_review.py --list` / `python media_review.py --search "Clock"` |
 | List users | `python media_review.py --users` |
 | Show reviews for a title | `python media_review.py --reviews 101` |
-| Show a user's reviews | `python media_review.py --user-reviews 1` |
+| Show your reviews | `python media_review.py --user-reviews` |
 | Show top-rated titles | `python media_review.py --top-rated` |
-| Get recommendations | `python media_review.py --recommend 1` |
-| Mark a notification read | `python media_review.py --read-notification 1` |
+| Get recommendations for yourself | `python media_review.py --recommend` |
+| Mark your notification read | `python media_review.py --read-notification NOTIFICATION_ID` |
+| Watch for new notifications | `python media_review.py --watch-notifications` |
+| End your session | `python media_review.py --logout` |
 
 Recommendations exclude titles the user has reviewed. A candidate needs at least two reviews and an average rating of 3 or higher; titles from categories the user rated highly are preferred.
 
 ## Import reviews from CSV
 
-The CSV needs all four columns below because each review belongs to a user:
+The CSV needs all four columns below. Every row must use the ID of the currently logged-in user:
 
 ```csv
 user_id,media_id,rating,comment
 1,101,5,A great mystery
-1,201,4,Enjoyed the story
 ```
 
-Register the users first, then run:
+Log in as user 1, then run:
 
 ```powershell
 python media_review.py --bulk-review data\reviews.csv
 ```
 
-The importer processes rows with a small thread pool and reports successful, failed, and duplicate rows separately. A duplicate review is skipped; one bad row does not stop the rest of the file.
+The importer processes rows with a small thread pool and reports successful, failed, and duplicate rows separately. Rows for another user are rejected. A duplicate review is skipped; one bad row does not stop the rest of the file.
 
 ## Redis (optional)
 
@@ -97,7 +101,17 @@ $env:REDIS_URL = "redis://localhost:6379/0"
 
 The app caches results when you use `--reviews` or `--top-rated`. Submitting a review invalidates affected entries, and cached entries expire after five minutes. Redis errors are reported as warnings; the app continues using SQLite.
 
-`--status` checks the current Python and SQLite versions, whether `redis-py` and pytest are installed, Redis connectivity, and the selected database's schema and sample data. It does not create a missing database. Redis and pytest are optional; a missing or invalid database is reported as `NOT READY`.
+## Notifications
+
+The normal `--notification` command lists your saved notifications. For alerts while the CLI is open, start a watcher in one terminal:
+
+```powershell
+python media_review.py --watch-notifications --poll-interval 2
+```
+
+It checks SQLite every two seconds and prints new alerts. Keep it running while reviews are submitted from another terminal; press Ctrl+C to stop it. This is polling, not a push message, and it cannot alert while the watcher is closed.
+
+`--status` checks the current Python and SQLite versions, whether `redis-py` and pytest are installed, Redis connectivity, and the selected database's schema and sample data, including authentication tables. It does not create a missing database. Redis and pytest are optional; a missing or invalid database is reported as `NOT READY`.
 
 Stop the Redis container when you are done:
 
@@ -121,6 +135,7 @@ The tests use temporary SQLite files and an in-memory Redis substitute, so a Red
 - `services.py` — application workflows and cache coordination.
 - `database.py` — SQLite schema, seed data, and queries.
 - `models.py` — user, media, review, and notification data models.
+- `passwords.py` and `sessions.py` — password hashing and local session handling.
 - `cache.py` — optional Redis cache.
 - `notifications.py` — review observer and saved notifications.
 - `bulk_processor.py` — CSV validation and concurrent review submission.
