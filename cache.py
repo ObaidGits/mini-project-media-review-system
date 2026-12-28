@@ -27,8 +27,24 @@ class RedisClient(Protocol):
         ...
 
 
+class RedisPyClient(Protocol):
+    """Describe redis-py's generic responses at the adapter boundary."""
+
+    def get(self, name: str) -> object:
+        """Return the raw value stored for a key."""
+        ...
+
+    def set(self, name: str, value: str, ex: int) -> object:
+        """Store a string value with an expiration in seconds."""
+        ...
+
+    def delete(self, *names: str) -> object:
+        """Remove the specified keys from Redis."""
+        ...
+
+
 class RedisPyAdapter:
-    def __init__(self, client: RedisClient, error_type: type[BaseException]) -> None:
+    def __init__(self, client: RedisPyClient, error_type: type[BaseException]) -> None:
         """Wrap a Redis client and normalize its connection errors."""
         self._client = client
         self._error_type = error_type
@@ -36,9 +52,14 @@ class RedisPyAdapter:
     def get(self, name: str) -> str | bytes | None:
         """Read a key and convert Redis errors to CacheUnavailableError."""
         try:
-            return self._client.get(name)
+            value = self._client.get(name)
         except self._error_type as error:
             raise CacheUnavailableError(str(error)) from error
+        if value is None or isinstance(value, (str, bytes)):
+            return value
+        raise CacheUnavailableError(
+            f"Redis returned an unsupported value type: {type(value).__name__}"
+        )
 
     def set(self, name: str, value: str, ex: int) -> object:
         """Write a key with an expiration and normalize Redis errors."""
