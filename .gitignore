@@ -9,3 +9,4 @@ data/*.db-wal
 
 venv/
 .vscode/
+set_existing_user.py
