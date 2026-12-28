@@ -15,7 +15,13 @@ CSV import -> worker threads -> same review service
 
 SQLite is always the source of truth. Redis only caches media reviews, rating summaries, and the top-rated list for five minutes. A cache miss or unavailable Redis falls back to SQLite.
 
-The database is created automatically when you run a normal command. It starts with nine sample titles: movies 101–103, web shows 201–203, and songs 301–303. A user can review each title once; ratings must be between 1 and 5.
+The database is created automatically when you run a normal command. It starts with nine sample titles: movies 101–103, web shows 201–203, and songs 301–303. A user can review each title once. Ratings range from 1 to 5; whole numbers and one decimal place are accepted. Longer decimals are rounded to one decimal using standard half-up rounding, and ratings are displayed with one decimal place.
+
+## Interactive mode
+
+Run `python media_review.py` (or `python media_review.py --interactive`) to open a menu that stays open after each action. Log in once under **Account options**; protected actions use that saved session until you log out or it expires. Choose `0` to quit. The existing one-command flags remain available for scripts.
+
+Timestamps are stored in UTC and displayed in India Standard Time (IST).
 
 ## Run it locally
 
@@ -48,7 +54,7 @@ python media_review.py --login 1
 python media_review.py --whoami
 python media_review.py --list
 python media_review.py --favorite 101
-python media_review.py --review 101 5 "A great mystery"
+python media_review.py --review 101 4.5 "A great mystery"
 python media_review.py --notification
 python media_review.py --reviews 101
 python media_review.py --logout

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from media_review import main
+from media_review import format_timestamp, main
 
 
 def test_cli_register_and_list_users(tmp_path, capsys, monkeypatch):
@@ -13,6 +13,41 @@ def test_cli_register_and_list_users(tmp_path, capsys, monkeypatch):
 
     assert main(["--database", database_path, "--users"]) == 0
     assert "1: Taylor" in capsys.readouterr().out
+
+
+def test_cli_without_command_keeps_menu_open_after_login(
+    tmp_path, capsys, monkeypatch
+):
+    """Log in once from the menu, submit a review, and return to the menu."""
+    from database import Database
+
+    database_path = str(tmp_path / "interactive.db")
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.setattr(
+        "media_review.getpass.getpass", lambda _prompt: "menu-password"
+    )
+    Database(database_path).register_user("Menu user", "menu-password")
+    choices = iter(["a", "1", "1", "0", "3", "101", "0", "4.5", "Nice review", "0"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(choices))
+
+    assert main(["--database", database_path]) == 0
+
+    output = capsys.readouterr().out
+    assert "Logged in as Menu user" in output
+    assert "Rating must be a number from 1 to 5." in output
+    assert "Review 1 submitted for media 101 (4.5/5)." in output
+    assert "Goodbye." in output
+
+
+def test_timestamp_displays_utc_values_as_ist():
+    """Convert both Z-suffixed and older naive UTC timestamps to IST."""
+    assert format_timestamp("2026-12-28T10:00:00.000Z") == (
+        "28 Dec 2026, 03:30 PM IST"
+    )
+    assert format_timestamp("2026-12-28 10:00:00") == (
+        "28 Dec 2026, 03:30 PM IST"
+    )
 
 
 def test_cli_reports_missing_user_with_error_exit(tmp_path, capsys):
@@ -41,8 +76,17 @@ def test_cli_requires_login_for_reviews_and_uses_logged_in_user(
 
     assert main(["--database", database_path, "--login", "1"]) == 0
     assert "Logged in as Alex" in capsys.readouterr().out
-    assert main(["--database", database_path, "--review", "101", "5", "Great"]) == 0
-    assert Database(database_path).get_reviews_for_media(101)[0].user_id == 1
+    assert main(["--database", database_path, "--review", "101", "4.56", "Great"]) == 0
+    assert "(4.6/5)" in capsys.readouterr().out
+    assert Database(database_path).get_reviews_for_media(101)[0].rating == 4.6
+
+    assert main(["--database", database_path, "--reviews", "101"]) == 0
+    reviews_output = capsys.readouterr().out
+    assert "4.6/5 | Great" in reviews_output
+    assert "Average rating: 4.6 (1 reviews)" in reviews_output
+
+    assert main(["--database", database_path, "--top-rated"]) == 0
+    assert "The Clockmaker [movie] - 4.6/5" in capsys.readouterr().out
 
     assert main(["--database", database_path, "--logout"]) == 0
     assert main(["--database", database_path, "--favorite", "102"]) == 1
@@ -96,7 +140,7 @@ def test_cli_watch_prints_new_notifications_until_interrupted(
 
     assert main(["--database", database_path, "--watch-notifications"]) == 0
     output = capsys.readouterr().out
-    assert "New 5/5 review for The Clockmaker." in output
+    assert "New 5.0/5 review for The Clockmaker." in output
     assert "Notification watcher stopped." in output
 
 

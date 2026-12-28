@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Sequence
 
@@ -15,8 +16,11 @@ from bulk_processor import BulkReviewProcessor
 from cache import RedisCache
 from database import DEFAULT_DATABASE, SEED_MEDIA, Database
 from models import Media, Review
+from ratings import normalize_rating
 from services import MediaReviewService
 from sessions import SessionManager
+
+INDIA_TIME = timezone(timedelta(hours=5, minutes=30), "IST")
 
 
 def positive_integer(value: str) -> int:
@@ -41,17 +45,32 @@ def positive_seconds(value: str) -> float:
     return parsed
 
 
+def format_timestamp(value: str) -> str:
+    """Convert a stored UTC timestamp to a readable India Standard Time value."""
+    timestamp = value[:-1] + "+00:00" if value.endswith("Z") else value
+    parsed = datetime.fromisoformat(timestamp)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(INDIA_TIME).strftime("%d %b %Y, %I:%M %p IST")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the parser that defines all supported CLI commands."""
     parser = argparse.ArgumentParser(
-        description="A small CLI for media reviews, recommendations, and notifications."
+        description=(
+            "A CLI for media reviews, recommendations, and notifications. "
+            "Run without a command to open the interactive menu."
+        )
     )
     parser.add_argument(
         "--database",
         default=os.getenv("MEDIA_REVIEW_DB", str(DEFAULT_DATABASE)),
         help="SQLite database file (default: MEDIA_REVIEW_DB or project data folder)",
     )
-    commands = parser.add_mutually_exclusive_group(required=True)
+    commands = parser.add_mutually_exclusive_group()
+    commands.add_argument(
+        "--interactive", action="store_true", help="open the interactive menu"
+    )
     commands.add_argument("--init-db", action="store_true", help="initialize SQLite and add sample media")
     commands.add_argument(
         "--status", action="store_true", help="check Python, dependencies, Redis, and database status"
@@ -115,7 +134,8 @@ def _print_reviews(reviews: list[Review]) -> None:
     for review in reviews:
         print(
             f"Review {review.id} | user {review.user_id} | media {review.media_id} | "
-            f"{review.rating}/5 | {review.comment} | {review.created_at}"
+            f"{review.rating:.1f}/5 | {review.comment} | "
+            f"{format_timestamp(review.created_at)}"
         )
 
 
@@ -253,7 +273,10 @@ def _watch_notifications(
             for notification in reversed(service.get_notifications(user_id)):
                 if notification.id > last_seen_id:
                     state = "read" if notification.is_read else "unread"
-                    print(f"{notification.id}: {notification.message} [{state}]")
+                    print(
+                        f"{notification.id}: {notification.message} [{state}] | "
+                        f"{format_timestamp(notification.created_at)}"
+                    )
                     last_seen_id = notification.id
     except KeyboardInterrupt:
         print("Notification watcher stopped.")
@@ -295,18 +318,28 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
         user = service.get_user(args.user)
         if user is None:
             raise ValueError(f"User {args.user} was not found.")
-        print(f"User {user.id}: {user.name} (created {user.created_at})")
+        print(
+            f"User {user.id}: {user.name} "
+            f"(created {format_timestamp(user.created_at)})"
+        )
     elif args.users:
         users = service.list_users()
         if not users:
             print("No users registered.")
         for user in users:
-            print(f"{user.id}: {user.name} (created {user.created_at})")
+            print(
+                f"{user.id}: {user.name} "
+                f"(created {format_timestamp(user.created_at)})"
+            )
     elif args.review:
         user_id = _require_session(sessions)
-        media_id, rating = (positive_integer(value) for value in args.review[:2])
+        media_id = positive_integer(args.review[0])
+        rating = normalize_rating(args.review[1])
         review = service.submit_review(user_id, media_id, rating, args.review[2])
-        print(f"Review {review.id} submitted for media {review.media_id} ({review.rating}/5).")
+        print(
+            f"Review {review.id} submitted for media {review.media_id} "
+            f"({review.rating:.1f}/5)."
+        )
     elif args.bulk_review:
         user_id = _require_session(sessions)
         result = BulkReviewProcessor(service).process_file(args.bulk_review, user_id)
@@ -322,9 +355,10 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
             raise ValueError(f"Media item {args.reviews} was not found.")
         _print_reviews(service.get_reviews_for_media(args.reviews))
         stats = service.get_media_rating(args.reviews)
+        average_rating = stats["average_rating"]
+        average_text = f"{average_rating:.1f}" if average_rating is not None else "N/A"
         print(
-            f"Average rating: {stats['average_rating'] if stats['average_rating'] is not None else 'N/A'} "
-            f"({stats['review_count']} reviews)"
+            f"Average rating: {average_text} ({stats['review_count']} reviews)"
         )
     elif args.user_reviews:
         user_id = _require_session(sessions)
@@ -336,14 +370,14 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
         for item in items:
             print(
                 f"{item['title']} [{item['category']}] - "
-                f"{item['average_rating']:.2f}/5 ({item['review_count']} reviews)"
+                f"{item['average_rating']:.1f}/5 ({item['review_count']} reviews)"
             )
     elif args.recommend:
         user_id = _require_session(sessions)
         recommendations = service.get_recommendations(user_id)
         for item in recommendations:
             print(
-                f"{item['title']} [{item['category']}] - score {item['score']:.2f}, "
+                f"{item['title']} [{item['category']}] - score {item['score']:.1f}, "
                 f"{item['review_count']} reviews"
             )
         if not recommendations:
@@ -359,7 +393,10 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
             print("No notifications found.")
         for notification in notifications:
             state = "read" if notification.is_read else "unread"
-            print(f"{notification.id}: {notification.message} [{state}]")
+            print(
+                f"{notification.id}: {notification.message} [{state}] | "
+                f"{format_timestamp(notification.created_at)}"
+            )
     elif args.watch_notifications:
         user_id = _require_session(sessions)
         return _watch_notifications(service, user_id, args.poll_interval)
@@ -372,6 +409,259 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
     return 0
 
 
+def _read_menu_integer(prompt: str) -> int:
+    """Keep prompting until the user enters a positive integer."""
+    while True:
+        try:
+            return positive_integer(input(prompt))
+        except argparse.ArgumentTypeError as error:
+            print(f"Please enter a positive integer: {error}")
+
+
+def _read_menu_rating() -> float:
+    """Keep prompting until a rating in range can be rounded to one decimal."""
+    while True:
+        try:
+            return normalize_rating(input("Rating (1–5): ").strip())
+        except ValueError as error:
+            print(error)
+
+
+def _run_menu_command(
+    parser: argparse.ArgumentParser,
+    database_path: str,
+    poll_interval: float,
+    service: MediaReviewService,
+    sessions: SessionManager,
+    **options: object,
+) -> int:
+    """Run one menu-selected operation through the normal CLI dispatcher."""
+    args = parser.parse_args(["--database", database_path])
+    args.poll_interval = poll_interval
+    for name, value in options.items():
+        setattr(args, name, value)
+    try:
+        if args.status:
+            return _run_status(args.database)
+        return _run(args, service, sessions)
+    except (ValueError, OSError, sqlite3.Error) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
+
+def _run_account_menu(
+    parser: argparse.ArgumentParser,
+    database_path: str,
+    poll_interval: float,
+    service: MediaReviewService,
+    sessions: SessionManager,
+) -> None:
+    """Show login, registration, and logout actions inside interactive mode."""
+    while True:
+        print("\nAccount")
+        print("  1. Log in or switch account")
+        print("  2. Register account")
+        print("  3. Show current account")
+        print("  4. List accounts")
+        print("  5. Log out")
+        print("  0. Back to main menu")
+        choice = input("Choose an account option: ").strip().lower()
+        if choice == "0":
+            return
+        if choice == "1":
+            user_id = _read_menu_integer("User ID: ")
+            _run_menu_command(
+                parser, database_path, poll_interval, service, sessions, login=user_id
+            )
+        elif choice == "2":
+            name = input("Name for the new account: ").strip()
+            _run_menu_command(
+                parser, database_path, poll_interval, service, sessions, register=name
+            )
+        elif choice == "3":
+            _run_menu_command(
+                parser, database_path, poll_interval, service, sessions, whoami=True
+            )
+        elif choice == "4":
+            _run_menu_command(
+                parser, database_path, poll_interval, service, sessions, users=True
+            )
+        elif choice == "5":
+            _run_menu_command(
+                parser, database_path, poll_interval, service, sessions, logout=True
+            )
+        else:
+            print("Choose 1–5 or 0.")
+
+
+def _run_interactive(
+    database_path: str,
+    service: MediaReviewService,
+    sessions: SessionManager,
+    poll_interval: float,
+) -> int:
+    """Keep the CLI open and return to the menu after each selected action."""
+    parser = build_parser()
+    print("Media Review System")
+    while True:
+        try:
+            user_id = sessions.current_user_id()
+            user = service.get_user(user_id) if user_id is not None else None
+            if user is None:
+                print("\nNot logged in")
+            else:
+                print(f"\nLogged in as {user.name} (user {user.id})")
+
+            print("  1. Browse all media")
+            print("  2. Search titles")
+            print("  3. Submit a review")
+            print("  4. Import reviews from CSV")
+            print("  5. View reviews for a title")
+            print("  6. View my reviews")
+            print("  7. View top-rated media")
+            print("  8. Get recommendations")
+            print("  9. Add a favorite")
+            print(" 10. View notifications")
+            print(" 11. Mark a notification as read")
+            print(" 12. Watch notifications")
+            print("  A. Account options")
+            print("  S. Project status")
+            print("  0. Quit")
+            choice = input("Choose an option: ").strip().lower()
+
+            if choice == "0":
+                print("Goodbye.")
+                return 0
+            if (
+                choice in {"3", "4", "6", "8", "9", "10", "11", "12"}
+                and sessions.current_user_id() is None
+            ):
+                print("Log in through Account options to use that feature.")
+                continue
+            if choice == "a":
+                _run_account_menu(
+                    parser, database_path, poll_interval, service, sessions
+                )
+            elif choice == "s":
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions, status=True
+                )
+            elif choice == "1":
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions, list=True
+                )
+            elif choice == "2":
+                query = input("Title search: ").strip()
+                if query:
+                    _run_menu_command(
+                        parser, database_path, poll_interval, service, sessions,
+                        search=query,
+                    )
+                else:
+                    print("Enter a title or part of a title to search.")
+            elif choice == "3":
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions, list=True
+                )
+                media_id = _read_menu_integer("Media ID: ")
+                rating = _read_menu_rating()
+                comment = input("Comment: ")
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    review=[str(media_id), str(rating), comment],
+                )
+            elif choice == "4":
+                file_path = input("CSV file path: ").strip()
+                if file_path:
+                    _run_menu_command(
+                        parser, database_path, poll_interval, service, sessions,
+                        bulk_review=file_path,
+                    )
+                else:
+                    print("Enter a CSV file path.")
+            elif choice == "5":
+                media_id = _read_menu_integer("Media ID: ")
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    reviews=media_id,
+                )
+            elif choice == "6":
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    user_reviews=True,
+                )
+            elif choice == "7":
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    top_rated=True,
+                )
+            elif choice == "8":
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    recommend=True,
+                )
+            elif choice == "9":
+                media_id = _read_menu_integer("Media ID to favorite: ")
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    favorite=media_id,
+                )
+            elif choice == "10":
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    notification=True,
+                )
+            elif choice == "11":
+                notification_id = _read_menu_integer("Notification ID: ")
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    read_notification=notification_id,
+                )
+            elif choice == "12":
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    watch_notifications=True,
+                )
+            else:
+                print("Choose an option from the menu.")
+        except KeyboardInterrupt:
+            print("\nAction cancelled; returning to the menu.")
+        except EOFError:
+            print("\nGoodbye.")
+            return 0
+        except (ValueError, OSError, sqlite3.Error) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 1
+
+
+def _has_operation(args: argparse.Namespace) -> bool:
+    """Return whether the user selected a one-shot CLI operation."""
+    return any(
+        (
+            args.init_db,
+            args.status,
+            args.list,
+            args.search is not None,
+            args.register is not None,
+            args.login is not None,
+            args.logout,
+            args.whoami,
+            args.user is not None,
+            args.users,
+            args.review is not None,
+            args.bulk_review is not None,
+            args.reviews is not None,
+            args.user_reviews,
+            args.top_rated,
+            args.recommend,
+            args.favorite is not None,
+            args.notification,
+            args.watch_notifications,
+            args.read_notification is not None,
+        )
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse command-line arguments and run the selected application command."""
     parser = build_parser()
@@ -381,7 +671,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run_status(args.database)
         database = Database(args.database)
         service = MediaReviewService(database)
-        return _run(args, service, SessionManager(database))
+        sessions = SessionManager(database)
+        if args.interactive or not _has_operation(args):
+            return _run_interactive(
+                args.database, service, sessions, args.poll_interval
+            )
+        return _run(args, service, sessions)
     except (ValueError, OSError, sqlite3.Error) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
