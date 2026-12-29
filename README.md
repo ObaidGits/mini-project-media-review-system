@@ -1,6 +1,6 @@
 # Media Review System
 
-This is a small command-line app for reviewing movies, web shows, and songs. You can register users, browse the sample catalogue, rate titles, save favorites, and get recommendations. Password login protects actions taken for a user. Notifications are saved when someone reviews a title you favorited; you can check them later or run a watcher in a separate terminal.
+This project lets users review movies, web shows, and songs through an interactive CLI or a web UI. The web UI is built with Streamlit and communicates with a separate FastAPI backend. Both interfaces reuse the same Python service layer and SQLite database.
 
 The app is written in Python. SQLite keeps the permanent data, and Redis can optionally speed up a few reads. The project also uses a factory to create media objects, an observer to create notifications, and worker threads for CSV imports.
 
@@ -11,11 +11,12 @@ CLI -> service layer -> SQLite
                     -> Redis cache (optional)
                     -> review observer -> saved notifications
 CSV import -> worker threads -> same review service
+Streamlit UI -> FastAPI -> same review service
 ```
 
 SQLite is always the source of truth. Redis only caches media reviews, rating summaries, and the top-rated list for five minutes. A cache miss or unavailable Redis falls back to SQLite.
 
-The database is created automatically when you run a normal command. It starts with nine sample titles: movies 101–103, web shows 201–203, and songs 301–303. A user can review each title once. Ratings range from 1 to 5; whole numbers and one decimal place are accepted. Longer decimals are rounded to one decimal using standard half-up rounding, and ratings are displayed with one decimal place.
+The database is created automatically when you run a CLI command or start the backend. It starts with nine sample titles: movies 101–103, web shows 201–203, and songs 301–303. A user can review each title once. Ratings range from 1 to 5; whole numbers and one decimal place are accepted. Longer decimals are rounded to one decimal using standard half-up rounding, and ratings are displayed with one decimal place.
 
 ## Interactive mode
 
@@ -40,6 +41,28 @@ The default database is `data\media_reviews.db`. To use another file, pass `--da
 python media_review.py --database data\demo.db --list
 $env:MEDIA_REVIEW_DB = "data\demo.db"
 ```
+
+## Web app (FastAPI + Streamlit)
+
+Install the requirements, copy `.env.example` to `.env` if you want to configure the app, then open two PowerShell terminals in the project folder. The API and Streamlit client load `.env` automatically. Use the same `MEDIA_REVIEW_DB` value for the API and CLI so they share data.
+
+Terminal 1 — start the API:
+
+```powershell
+$env:MEDIA_REVIEW_DB = "data\media_reviews.db"
+python -m uvicorn backend.main:app --reload
+```
+
+Terminal 2 — start the UI:
+
+```powershell
+$env:MEDIA_REVIEW_API_URL = "http://127.0.0.1:8000"
+python -m streamlit run frontend/streamlit_app.py
+```
+
+Open the Streamlit URL printed in the second terminal (usually `http://localhost:8501`). FastAPI's interactive API documentation is available at `http://127.0.0.1:8000/docs`; its health check is `http://127.0.0.1:8000/api/health`. Log in or create an account in the UI to submit reviews, add favorites, see recommendations, and read notifications. Browsing and searching the catalogue do not require login.
+
+The web login token is held in Streamlit's per-browser session state; FastAPI stores only its hash in the existing SQLite `sessions` table. The API and CLI use the same service and database implementation. Stop each process with Ctrl+C.
 
 If PowerShell prevents environment activation, run `.\.venv\Scripts\python.exe` instead of `python`.
 
@@ -117,7 +140,7 @@ python media_review.py --watch-notifications --poll-interval 2
 
 It checks SQLite every two seconds and prints new alerts. Keep it running while reviews are submitted from another terminal; press Ctrl+C to stop it. This is polling, not a push message, and it cannot alert while the watcher is closed.
 
-`--status` checks the current Python and SQLite versions, whether `redis-py` and pytest are installed, Redis connectivity, and the selected database's schema and sample data, including authentication tables. It does not create a missing database. Redis and pytest are optional; a missing or invalid database is reported as `NOT READY`.
+`--status` checks the current Python and SQLite versions, whether Redis, pytest, and web dependencies (FastAPI, Uvicorn, HTTPX, and Streamlit) are installed, Redis connectivity, and the selected database's schema and sample data, including authentication tables. It does not create a missing database. Redis, pytest, and the web stack are optional to the CLI; a missing or invalid database is reported as `NOT READY`.
 
 Stop the Redis container when you are done:
 
@@ -138,6 +161,8 @@ The tests use temporary SQLite files and an in-memory Redis substitute, so a Red
 ## Project files
 
 - `media_review.py` — command-line arguments and output.
+- `backend/` — FastAPI routes, request models, and hashed bearer-session authentication.
+- `frontend/` — Streamlit pages and the small HTTPX API client.
 - `services.py` — application workflows and cache coordination.
 - `database.py` — SQLite schema, seed data, and queries.
 - `models.py` — user, media, review, and notification data models.

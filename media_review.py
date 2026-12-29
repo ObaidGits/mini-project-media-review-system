@@ -8,7 +8,6 @@ import os
 import sqlite3
 import sys
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Sequence
 
@@ -19,8 +18,7 @@ from models import Media, Review
 from ratings import normalize_rating
 from services import MediaReviewService
 from sessions import SessionManager
-
-INDIA_TIME = timezone(timedelta(hours=5, minutes=30), "IST")
+from time_utils import format_timestamp
 
 
 def positive_integer(value: str) -> int:
@@ -43,15 +41,6 @@ def positive_seconds(value: str) -> float:
     if not math.isfinite(parsed) or parsed <= 0:
         raise argparse.ArgumentTypeError("must be greater than zero")
     return parsed
-
-
-def format_timestamp(value: str) -> str:
-    """Convert a stored UTC timestamp to a readable India Standard Time value."""
-    timestamp = value[:-1] + "+00:00" if value.endswith("Z") else value
-    parsed = datetime.fromisoformat(timestamp)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(INDIA_TIME).strftime("%d %b %Y, %I:%M %p IST")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -231,6 +220,15 @@ def _run_status(database_path: str) -> int:
         f"[{'OK' if pytest_installed else 'OPTIONAL'}] pytest: "
         f"{'installed' if pytest_installed else 'not installed; tests cannot run'}"
     )
+    web_dependencies = ("fastapi", "uvicorn", "httpx", "streamlit")
+    web_dependencies_installed = True
+    for package in web_dependencies:
+        installed = importlib.util.find_spec(package) is not None
+        web_dependencies_installed = web_dependencies_installed and installed
+        print(
+            f"[{'OK' if installed else 'OPTIONAL'}] {package}: "
+            f"{'installed' if installed else 'not installed; web app unavailable'}"
+        )
 
     redis_ok, redis_detail = RedisCache().check_connection()
     print(
@@ -245,7 +243,13 @@ def _run_status(database_path: str) -> int:
     if not required_checks_ok:
         print("Overall status: NOT READY")
         return 1
-    if not redis_package_installed or not redis_ok or not pytest_installed or database_state == "WARN":
+    if (
+        not redis_package_installed
+        or not redis_ok
+        or not pytest_installed
+        or not web_dependencies_installed
+        or database_state == "WARN"
+    ):
         print("Overall status: READY WITH WARNINGS")
     else:
         print("Overall status: READY")

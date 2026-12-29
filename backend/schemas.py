@@ -1,0 +1,34 @@
+"""Request and response models for the FastAPI endpoints."""
+
+from pydantic import BaseModel, Field
+
+
+class RegisterRequest(BaseModel):
+    """Fields required to create a password-enabled account."""
+
+    name: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=8, max_length=1024)
+
+
+class LoginRequest(BaseModel):
+    """Credentials used to create an API session."""
+
+    user_id: int = Field(gt=0)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class SessionResponse(BaseModel):
+    """Bearer token returned after registration or login."""
+
+    user_id: int
+    name: str
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+
+
+class ReviewRequest(BaseModel):
+    """Review fields supplied by the frontend."""
+
+    rating: float = Field(ge=1, le=5)
+    comment: str = ""
