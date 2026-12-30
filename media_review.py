@@ -1,4 +1,9 @@
-"""Command-line entry point for the media review application."""
+"""Command-line entry point for the media review application.
+
+This module owns argument parsing, interactive-menu presentation, and
+one-operation command dispatch. Application workflows live in
+``MediaReviewService``; persistence lives in ``Database``.
+"""
 
 import argparse
 import getpass
@@ -671,7 +676,12 @@ def _has_operation(args: argparse.Namespace) -> bool:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Parse command-line arguments and run the selected application command."""
+    """Parse arguments and run one selected command or the interactive menu.
+
+    One-shot flags construct the application and perform exactly one requested
+    operation. With no operation flag, the interactive menu stays open until
+    the user chooses Exit.
+    """
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

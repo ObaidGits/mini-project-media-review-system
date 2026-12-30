@@ -1,4 +1,9 @@
-"""Small HTTP client used by the Streamlit frontend."""
+"""Small HTTP client used by the Streamlit frontend.
+
+Requests originate from the Streamlit server, not directly from the browser.
+That lets the frontend attach the per-browser bearer token while keeping API
+network configuration and error handling in one place.
+"""
 
 import os
 from typing import Any

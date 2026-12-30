@@ -1,4 +1,9 @@
-"""Cinema-inspired Streamlit UI for the Media Review System."""
+"""Cinema-inspired Streamlit UI for the Media Review System.
+
+This module renders presentation state and calls the FastAPI client. Catalogue
+and account workflows remain in the existing database/service layers; this UI
+does not open SQLite or implement review rules directly.
+"""
 
 import html
 from typing import Any

@@ -1,4 +1,10 @@
-"""SQLite schema and small, explicit database operations."""
+"""SQLite schema and explicit database operations.
+
+Each public operation opens a separate configured connection. SQLite is the
+source of truth for users, media, reviews, favorites, sessions, and
+notifications; callers should use these methods instead of embedding SQL in
+CLI or web presentation code.
+"""
 
 import json
 import sqlite3
@@ -101,7 +107,11 @@ class DuplicateReviewError(ValueError):
 
 
 class Database:
-    """Create and query the application's SQLite database."""
+    """Create and query the application's SQLite database.
+
+    Initialization is idempotent: it creates missing tables and indexes and
+    inserts seed media only when those IDs do not already exist.
+    """
 
     def __init__(self, path: str | Path = DEFAULT_DATABASE) -> None:
         """Select the SQLite file and ensure its schema and sample media exist."""
@@ -123,7 +133,11 @@ class Database:
             connection.close()
 
     def initialize(self) -> None:
-        """Create tables and indexes, then insert any missing sample media."""
+        """Create tables and indexes, then insert any missing sample media.
+
+        WAL mode improves concurrent CLI/API reads and writes, while foreign-key
+        enforcement and per-operation transactions keep related records valid.
+        """
         with self._connection() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(
@@ -340,7 +354,11 @@ class Database:
         comment: str,
         notification_handler: Callable[[sqlite3.Connection, Review], None] | None = None,
     ) -> Review:
-        """Validate and save one review, invoking its observer before commit."""
+        """Validate and save one review, invoking its observer before commit.
+
+        The review and observer-generated notifications share one SQLite
+        transaction. If an observer fails, the review insert is rolled back too.
+        """
         clean_rating = normalize_rating(rating)
         clean_comment = comment.strip()
         with self._connection() as connection:

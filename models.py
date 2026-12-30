@@ -1,4 +1,9 @@
-"""Data models and the media factory."""
+"""Data models and the media factory.
+
+These immutable dataclasses are the common shape returned across database,
+service, CLI, and API boundaries. ``MediaFactory`` turns the stored media
+category into a concrete media model.
+"""
 
 from dataclasses import dataclass
 
@@ -14,7 +19,11 @@ class User:
 
 @dataclass(frozen=True)
 class Media:
-    """Represent the shared fields of a movie, web show, or song."""
+    """Represent the shared fields of a movie, web show, or song.
+
+    Concrete media subclasses are created by ``MediaFactory``; they currently
+    share behavior but make category-specific application data explicit.
+    """
 
     id: int
     title: str
@@ -46,7 +55,11 @@ class Song(Media):
 
 
 class MediaFactory:
-    """Create the concrete media type from its stored category."""
+    """Create the concrete media type from its stored category.
+
+    Category normalization accepts common stored forms and maps them to the
+    canonical category value represented in the database.
+    """
 
     _media_types = {
         "movie": Movie,

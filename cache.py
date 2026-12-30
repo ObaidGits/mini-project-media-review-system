@@ -1,4 +1,8 @@
-"""Optional Redis cache-aside helpers."""
+"""Optional Redis cache-aside helpers.
+
+Redis accelerates selected reads only. SQLite remains the source of truth,
+and every cache miss or Redis failure returns control to database-backed code.
+"""
 
 import json
 import logging
@@ -44,6 +48,8 @@ class RedisPyClient(Protocol):
 
 
 class RedisPyAdapter:
+    """Translate redis-py's API and exceptions to the project's cache protocol."""
+
     def __init__(self, client: RedisPyClient, error_type: type[BaseException]) -> None:
         """Wrap a Redis client and normalize its connection errors."""
         self._client = client
@@ -93,7 +99,12 @@ def _create_redis_client(redis_url: str) -> RedisClient | None:
 
 
 class RedisCache:
-    """Provide optional JSON caching while keeping SQLite as the source of truth."""
+    """Provide optional JSON caching while keeping SQLite as the source of truth.
+
+    Cache entries expire after ``ttl_seconds`` and are invalidated after review
+    writes. If Redis is absent or unavailable, callers receive ``None`` or an
+    empty operation and continue with SQLite.
+    """
 
     def __init__(
         self,

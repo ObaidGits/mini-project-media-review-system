@@ -1,4 +1,9 @@
-"""Password hashing helpers for local CLI accounts."""
+"""Password hashing helpers for local CLI and web accounts.
+
+Passwords are never stored directly. A random salt is combined with the
+password using PBKDF2-HMAC-SHA256, and verification uses constant-time
+comparison of the derived digest.
+"""
 
 import hashlib
 import hmac

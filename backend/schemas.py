@@ -1,4 +1,8 @@
-"""Request and response models for the FastAPI endpoints."""
+"""Request and response models for the FastAPI endpoints.
+
+Pydantic performs HTTP payload validation before route handlers run, keeping
+invalid input from reaching application or database code.
+"""
 
 from pydantic import BaseModel, Field
 

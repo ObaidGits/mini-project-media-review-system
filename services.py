@@ -1,4 +1,9 @@
-"""Application services that coordinate SQLite, observers, and Redis."""
+"""Application services that coordinate SQLite, observers, and Redis.
+
+This layer is deliberately shared by the CLI and FastAPI. It contains
+application workflows and dependency coordination, while ``Database`` owns
+SQL and the interfaces translate application results for their users.
+"""
 
 from dataclasses import asdict
 
@@ -9,7 +14,11 @@ from notifications import FavoriteNotificationObserver, ReviewEventSubject
 
 
 class MediaReviewService:
-    """Coordinate application workflows across database, cache, and observers."""
+    """Coordinate application workflows across database, cache, and observers.
+
+    A caller supplies a database and may inject a cache for tests or alternate
+    deployments. Otherwise the service creates the optional Redis cache.
+    """
 
     def __init__(self, database: Database, cache: RedisCache | None = None) -> None:
         """Set up service dependencies and attach the favorite notifier."""
@@ -43,7 +52,12 @@ class MediaReviewService:
         return self.database.get_media(media_id)
 
     def submit_review(self, user_id: int, media_id: int, rating: float, comment: str) -> Review:
-        """Save a review, trigger notifications, and invalidate related cache keys."""
+        """Save a review, trigger notifications, and invalidate related cache keys.
+
+        Database submission includes observer notification work in the same
+        transaction. Cache invalidation happens only after that transaction
+        succeeds, preventing stale cached reads after a committed review.
+        """
         review = self.database.submit_review(
             user_id, media_id, rating, comment, self.review_events.notify
         )
@@ -55,7 +69,12 @@ class MediaReviewService:
         return review
 
     def get_reviews_for_media(self, media_id: int) -> list[Review]:
-        """Get a media item's reviews from cache or SQLite, caching a database result."""
+        """Get a media item's reviews using cache-aside behavior.
+
+        Cached JSON is reconstructed as ``Review`` objects to preserve the
+        application's normal return type. A cache miss reads SQLite and stores
+        the result for later calls.
+        """
         key = f"media-review:reviews:{media_id}"
         cached = self.cache.get_json(key)
         if isinstance(cached, list):

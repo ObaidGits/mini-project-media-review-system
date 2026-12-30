@@ -1,4 +1,8 @@
-"""Load project settings from the root .env file when present."""
+"""Load project settings from the root .env file when present.
+
+Shell variables are intentionally preserved so deployment and terminal
+configuration can override repository-local values.
+"""
 
 from pathlib import Path
 

@@ -1,4 +1,8 @@
-"""Local persistent CLI sessions backed by expiring SQLite tokens."""
+"""Local persistent CLI sessions backed by expiring SQLite tokens.
+
+Only the raw token is written to the operating-system user's session file.
+SQLite stores only the token's SHA-256 hash, user ID, and expiration time.
+"""
 
 import hashlib
 import secrets
@@ -25,7 +29,11 @@ class SessionManager:
         )
 
     def login(self, user_id: int, password: str) -> None:
-        """Verify credentials and save a new 30-day local session."""
+        """Verify credentials and save a new 30-day local session.
+
+        The existing session is revoked first, so a database supports one active
+        CLI login for the current operating-system user at a time.
+        """
         if not self.database.verify_password(user_id, password):
             raise ValueError("Invalid user ID or password.")
 
@@ -44,7 +52,12 @@ class SessionManager:
             raise
 
     def current_user_id(self) -> int | None:
-        """Return the logged-in user ID, clearing missing or expired sessions."""
+        """Return the logged-in user ID, clearing missing or expired sessions.
+
+        SQLite is authoritative for validity. Removing the local token file when
+        SQLite has no matching, unexpired row avoids repeatedly trying stale
+        credentials.
+        """
         try:
             token = self.session_file.read_text(encoding="ascii").strip()
         except FileNotFoundError:

@@ -1,4 +1,8 @@
-"""Small bearer-token authentication helpers for the web API."""
+"""Bearer-token authentication helpers for the FastAPI application.
+
+The raw random token is sent to the browser only once. FastAPI hashes it for
+lookup in SQLite and never relies on a user ID supplied by the frontend.
+"""
 
 from dataclasses import dataclass
 import hashlib
@@ -16,14 +20,22 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 @dataclass(frozen=True)
 class AuthenticatedSession:
-    """Identify the signed-in user and the session token to revoke on logout."""
+    """Identify the signed-in user and the token hash to revoke on logout.
+
+    Keeping the hash instead of the raw token means logout can invalidate the
+    exact database session while avoiding a second copy of the bearer secret.
+    """
 
     user_id: int
     token_hash: str
 
 
 def create_api_session(database: Database, user_id: int) -> tuple[str, int]:
-    """Save a hashed random token and return its raw token and lifetime."""
+    """Save a hashed random token and return its raw token and lifetime.
+
+    The raw token is returned only to the authenticated frontend flow; SQLite
+    receives and stores only its SHA-256 digest.
+    """
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
     database.create_session(

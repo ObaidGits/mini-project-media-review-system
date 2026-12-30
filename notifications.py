@@ -1,4 +1,9 @@
-"""Observer-based review notifications persisted in SQLite."""
+"""Observer-based review notifications persisted in SQLite.
+
+The review subject calls observers from inside the review transaction.
+This keeps notification creation tied to the review: if notification insertion
+fails, the database transaction rolls back both the review and notifications.
+"""
 
 import sqlite3
 from typing import Protocol
@@ -32,7 +37,11 @@ class ReviewEventSubject:
 
 
 class FavoriteNotificationObserver:
-    """Save a notification for each user who favorited the reviewed media."""
+    """Save a notification for each user who favorited the reviewed media.
+
+    ``INSERT OR IGNORE`` prevents duplicate notification rows for the same
+    user/review pair, while the review transaction still provides atomicity.
+    """
 
     def on_review_submitted(self, connection: sqlite3.Connection, review: Review) -> None:
         """Insert favorite users' notifications in the review transaction."""

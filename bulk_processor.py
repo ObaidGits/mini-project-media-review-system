@@ -1,4 +1,9 @@
-"""CSV review import with bounded thread-based concurrency."""
+"""CSV review import with bounded thread-based concurrency.
+
+The CSV is validated before workers start, and each worker calls the same
+``MediaReviewService`` used by the CLI and API. SQLite serializes writes, while
+the thread pool mainly keeps row validation and submission work moving.
+"""
 
 import csv
 import sqlite3
@@ -23,7 +28,12 @@ class BulkFailure:
 
 @dataclass
 class BulkResult:
-    """Count bulk-review outcomes and retain details for failed rows."""
+    """Count bulk-review outcomes and retain row-specific failure details.
+
+    ``failed`` means a row was rejected by validation or an application error.
+    ``skipped`` means the review was valid but already existed for that user
+    and media pair, so it was intentionally not submitted again.
+    """
 
     successful: int = 0
     failed: int = 0
@@ -44,7 +54,12 @@ class BulkReviewProcessor:
     def process_file(
         self, file_path: str | Path, authenticated_user_id: int | None = None
     ) -> BulkResult:
-        """Validate the CSV header, process rows concurrently, and summarize results."""
+        """Validate the CSV header, process rows concurrently, and summarize results.
+
+        Rows are read completely before the thread pool starts so malformed
+        headers fail before any review is submitted. Results are returned only
+        after every submitted future has completed.
+        """
         with Path(file_path).open("r", encoding="utf-8-sig", newline="") as csv_file:
             reader = csv.DictReader(csv_file)
             if reader.fieldnames is None or not REQUIRED_COLUMNS.issubset(reader.fieldnames):
@@ -78,7 +93,12 @@ class BulkReviewProcessor:
         row: dict[str, str | None],
         authenticated_user_id: int | None,
     ) -> tuple[str, str]:
-        """Validate and submit one row, returning its outcome and any explanation."""
+        """Validate and submit one row, returning ``success``, ``skipped``,
+        or ``failed`` together with an explanation.
+
+        Duplicate reviews are a normal skipped outcome. Validation and database
+        errors are captured per row so one bad row does not stop later rows.
+        """
         try:
             user_id = self._parse_positive_integer(row.get("user_id"), "user_id", row_number)
             if authenticated_user_id is not None and user_id != authenticated_user_id:

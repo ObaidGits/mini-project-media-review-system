@@ -1,4 +1,8 @@
-"""FastAPI routes that expose the existing media-review services."""
+"""FastAPI routes that expose the existing media-review services.
+
+Routes translate HTTP requests into calls on ``MediaReviewService``. They do
+not duplicate review, favorite, notification, or recommendation rules.
+"""
 
 from contextlib import asynccontextmanager
 from dataclasses import asdict
