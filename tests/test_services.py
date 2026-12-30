@@ -38,3 +38,6 @@ def test_recommendations_exclude_reviewed_media_and_use_review_count(service):
     assert [item["id"] for item in recommendations] == [102, 201]
     assert all(item["review_count"] >= 2 for item in recommendations)
     assert all(item["id"] != 101 for item in recommendations)
+    assert all(item["poster_url"] for item in recommendations)
+    assert recommendations[0]["category"] == "movie"
+    assert recommendations[0]["category_average_rating"] == 5

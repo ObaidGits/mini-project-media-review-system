@@ -16,7 +16,9 @@ def test_favorite_notification_is_persisted_across_database_instances(tmp_path):
     notifications = MediaReviewService(Database(path)).get_notifications(favorite_user.id)
 
     assert len(notifications) == 1
-    assert notifications[0].message == "New 5.0/5 review for The Clockmaker."
+    media = first_service.database.get_media(101)
+    assert media is not None
+    assert notifications[0].message == f"New 5.0/5 review for {media.title}."
     assert not notifications[0].is_read
 
 

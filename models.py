@@ -21,6 +21,7 @@ class Media:
     category: str
     description: str
     release_year: int
+    poster_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ class MediaFactory:
         category: str,
         description: str,
         release_year: int,
+        poster_url: str = "",
     ) -> Media:
         """Build the media subclass matching a normalized category name."""
         normalized_category = category.strip().lower().replace(" ", "_").replace("-", "_")
@@ -73,7 +75,14 @@ class MediaFactory:
             WebShow: "web_show",
             Song: "song",
         }[media_type]
-        return media_type(media_id, title, canonical_category, description, release_year)
+        return media_type(
+            media_id,
+            title,
+            canonical_category,
+            description,
+            release_year,
+            poster_url,
+        )
 
 
 @dataclass(frozen=True)

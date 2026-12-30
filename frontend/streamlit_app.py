@@ -201,9 +201,38 @@ p, label, [data-testid="stCaptionContainer"] { color: var(--muted); }
   overflow: hidden;
   position: relative;
 }
+.poster-image {
+  height: 100%;
+  object-fit: cover;
+  position: absolute;
+  width: 100%;
+}
 .poster-movie { background: linear-gradient(145deg, #4c3422, #1d2027 58%, #101216); }
 .poster-show { background: linear-gradient(145deg, #244252, #202535 58%, #11131a); }
-.poster-song { background: linear-gradient(145deg, #57402c, #382a48 58%, #14131a); }
+.poster-song {
+  background: #f5f1e8;
+  border: 1px solid rgba(63,48,31,.16);
+}
+.poster-song:after {
+  background: transparent;
+}
+.poster-song .poster-kind,
+.poster-song .poster-rank {
+  background: rgba(63,48,31,.82);
+  border-color: rgba(255,255,255,.22);
+}
+.music-icon {
+  color: #8a5f27;
+  font: 700 clamp(3.5rem, 7vw, 6rem) 'Segoe UI', sans-serif;
+  line-height: 1;
+  opacity: .78;
+  position: absolute;
+}
+.poster-song .poster-mark,
+.poster-song .poster-title {
+  color: #3f301f;
+  text-shadow: none;
+}
 .poster:after {
   background: linear-gradient(0deg, rgba(0,0,0,.7), transparent 60%);
   content: '';
@@ -334,7 +363,7 @@ def section_heading(title: str, subtitle: str | None = None) -> None:
 
 
 def poster_card(item: dict[str, Any], rank: int | None = None) -> str:
-    """Build a safe, image-free artwork tile from catalogue fields."""
+    """Build a safe artwork tile from catalogue fields."""
     title = html.escape(str(item.get("title", "Untitled")))
     category = str(item.get("category", "movie"))
     category_name = CATEGORY_NAMES.get(category, "MEDIA")
@@ -346,9 +375,19 @@ def poster_card(item: dict[str, Any], rank: int | None = None) -> str:
     reviews = int(item.get("review_count", 0) or 0)
     review_text = f"{reviews} reviews" if reviews else "Be the first to rate"
     year = html.escape(str(item.get("release_year") or ""))
+    poster_url = html.escape(str(item.get("poster_url") or ""), quote=True)
+    if category == "song":
+        poster_image = '<span class="music-icon" aria-hidden="true">♪</span>'
+    else:
+        poster_image = (
+            f'<img class="poster-image" src="{poster_url}" alt="{title}" loading="lazy">'
+            if poster_url
+            else ""
+        )
     return (
         '<div class="media-card">'
         f'<div class="poster {category_class}">'
+        f"{poster_image}"
         f'<span class="poster-kind">{category_name}</span>{rank_badge}'
         f'<span class="poster-mark">{mark}</span>'
         f'<span class="poster-title">{title}</span></div>'
@@ -607,7 +646,7 @@ def show_discover() -> None:
             with column:
                 st.markdown(poster_card(item), unsafe_allow_html=True)
                 if st.button(
-                    "View title",
+                    "Details & reviews",
                     key=f"open-media-{item['id']}",
                     use_container_width=True,
                 ):
@@ -641,7 +680,7 @@ def show_top_rated() -> None:
                 rank = start + offset + 1
                 st.markdown(poster_card(item, rank), unsafe_allow_html=True)
                 if st.button(
-                    "View title",
+                    "Details & reviews",
                     key=f"top-media-{item['id']}",
                     use_container_width=True,
                 ):

@@ -7,7 +7,7 @@ def test_web_api_auth_review_notification_and_logout(database):
     """Keep account ownership and favorite notifications intact through the API."""
     with TestClient(create_app(database)) as client:
         assert client.get("/api/health").json() == {"status": "ok"}
-        assert len(client.get("/api/media").json()) == 9
+        assert len(client.get("/api/media").json()) == 58
 
         first = client.post(
             "/api/auth/register",

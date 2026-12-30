@@ -112,6 +112,7 @@ def _print_media(media_items: list[Media]) -> None:
         print(
             f"{media.id}: {media.title} [{media.category}, {media.release_year}] "
             f"- {media.description}"
+            f"{f' | Poster: {media.poster_url}' if media.poster_url else ''}"
         )
 
 
@@ -380,9 +381,12 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
         user_id = _require_session(sessions)
         recommendations = service.get_recommendations(user_id)
         for item in recommendations:
+            poster_text = (
+                f" | Poster: {item['poster_url']}" if item.get("poster_url") else ""
+            )
             print(
                 f"{item['title']} [{item['category']}] - score {item['score']:.1f}, "
-                f"{item['review_count']} reviews"
+                f"{item['review_count']} reviews{poster_text}"
             )
         if not recommendations:
             print("No recommendations yet; more reviews may be needed.")

@@ -100,7 +100,7 @@ Useful commands:
 | Watch for new notifications | `python media_review.py --watch-notifications` |
 | End your session | `python media_review.py --logout` |
 
-Recommendations exclude titles the user has reviewed. A candidate needs at least two reviews and an average rating of 3 or higher; titles from categories the user rated highly are preferred.
+Recommendations exclude titles the user has reviewed. A candidate needs at least two reviews and an average rating of 3 or higher. The system combines community ratings with the user's category/type affinity, so types with higher user ratings are ranked more strongly.
 
 ## Import reviews from CSV
 

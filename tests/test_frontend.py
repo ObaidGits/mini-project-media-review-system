@@ -6,6 +6,23 @@ from streamlit.testing.v1 import AppTest
 
 import frontend.api_client
 from frontend.api_client import ApiError, request_api
+from frontend.streamlit_app import poster_card
+
+
+def test_song_card_uses_music_icon_instead_of_poster_image():
+    """Render songs with a clear music icon rather than the external image."""
+    card = poster_card(
+        {
+            "title": "Imagine",
+            "category": "song",
+            "release_year": 1971,
+            "poster_url": "https://example.test/song.jpg",
+        }
+    )
+
+    assert "music-icon" in card
+    assert "♪" in card
+    assert '<img class="poster-image"' not in card
 
 
 def test_streamlit_browse_uses_media_category(monkeypatch):

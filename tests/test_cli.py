@@ -86,7 +86,9 @@ def test_cli_requires_login_for_reviews_and_uses_logged_in_user(
     assert "Average rating: 4.6 (1 reviews)" in reviews_output
 
     assert main(["--database", database_path, "--top-rated"]) == 0
-    assert "The Clockmaker [movie] - 4.6/5" in capsys.readouterr().out
+    top_media = Database(database_path).get_media(101)
+    assert top_media is not None
+    assert f"{top_media.title} [movie] - 4.6/5" in capsys.readouterr().out
 
     assert main(["--database", database_path, "--logout"]) == 0
     assert main(["--database", database_path, "--favorite", "102"]) == 1
@@ -140,7 +142,9 @@ def test_cli_watch_prints_new_notifications_until_interrupted(
 
     assert main(["--database", database_path, "--watch-notifications"]) == 0
     output = capsys.readouterr().out
-    assert "New 5.0/5 review for The Clockmaker." in output
+    watched_media = database.get_media(101)
+    assert watched_media is not None
+    assert f"New 5.0/5 review for {watched_media.title}." in output
     assert "Notification watcher stopped." in output
 
 
@@ -177,7 +181,7 @@ def test_cli_status_checks_database_and_reports_optional_redis(
     output = capsys.readouterr().out
     assert result == 0
     assert "[OK] Database" in output
-    assert "media 9/9 seeded" in output
+    assert "media 58/58 seeded" in output
     assert "[OPTIONAL] Redis server: connection refused" in output
     assert "Overall status: READY WITH WARNINGS" in output
 
@@ -204,6 +208,6 @@ def test_cli_status_reports_missing_seeded_media(tmp_path, capsys, monkeypatch):
     output = capsys.readouterr().out
     assert result == 0
     assert "[WARN] Database" in output
-    assert "media 8/9 seeded" in output
+    assert "media 57/58 seeded" in output
     assert "missing seeded media IDs: 101" in output
     assert "Overall status: READY WITH WARNINGS" in output

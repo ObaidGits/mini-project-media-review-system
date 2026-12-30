@@ -2,11 +2,23 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.py[cod]
+
+# Local SQLite runtime files
 data/*.db
 data/*.db-shm
 data/*.db-wal
-.env
 
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+
+# Virtual environments and editor files
 venv/
 .vscode/
+
+# Personal/local helper tooling
+support_docs/
+
+# Local-only scripts
 set_existing_user.py

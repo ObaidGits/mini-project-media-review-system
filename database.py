@@ -1,5 +1,6 @@
 """SQLite schema and small, explicit database operations."""
 
+import json
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -11,18 +12,88 @@ from passwords import hash_password, verify_password
 from ratings import normalize_rating
 
 DEFAULT_DATABASE = Path(__file__).parent / "data" / "media_reviews.db"
-
-SEED_MEDIA = (
-    (101, "The Clockmaker", "movie", "A mystery in a small coastal town.", 2020),
-    (102, "Orbit Station", "movie", "Engineers keep a remote station running.", 2022),
-    (103, "Paper Kingdom", "movie", "A family discovers a forgotten bookshop.", 2019),
-    (201, "Northbound", "web_show", "A group of friends build a life on the road.", 2021),
-    (202, "Kitchen Stories", "web_show", "Local cooks share food and family stories.", 2023),
-    (203, "Signal Lost", "web_show", "A small research team investigates a strange signal.", 2020),
-    (301, "Small Hours", "song", "An acoustic song about a sleepless city.", 2022),
-    (302, "Summer Static", "song", "An upbeat indie-pop track.", 2021),
-    (303, "Quiet River", "song", "A gentle instrumental piano piece.", 2018),
+SEED_MEDIA_JSON = Path(__file__).parent / "data" / "medias.json"
+DEFAULT_SONG_POSTER = (
+    "https://encrypted-tbn0.gstatic.com/images?q=tbn:"
+    "ANd9GcStttmtLEOLTaLJYjHAlnInkghBn181DBNHADLXGbre9dE_Rb9f1wYsr0c&s=10"
 )
+
+_CATEGORY_MAP = {
+    "movie": "movie",
+    "series": "web_show",
+    "web_show": "web_show",
+    "webshow": "web_show",
+    "song": "song",
+}
+_CATEGORY_ID_BASE = {"movie": 100, "web_show": 200, "song": 300}
+
+
+def load_seed_media(path: str | Path = SEED_MEDIA_JSON) -> list[tuple]:
+    """Load and normalize project-compatible media records from JSON."""
+    seed_path = Path(path)
+    with seed_path.open("r", encoding="utf-8") as file:
+        raw_items = json.load(file)
+
+    if not isinstance(raw_items, list):
+        raise ValueError(f"Seed media JSON must contain a list: {seed_path}")
+
+    normalized: list[tuple] = []
+    category_counts: dict[str, int] = {}
+    seen_ids: set[str] = set()
+
+    for raw_item in raw_items:
+        if not isinstance(raw_item, dict):
+            continue
+
+        raw_category = str(
+            raw_item.get("category", raw_item.get("Type", ""))
+        ).strip().lower()
+        category = _CATEGORY_MAP.get(raw_category)
+        title = str(raw_item.get("title", raw_item.get("Title", ""))).strip()
+        raw_year = raw_item.get(
+            "release_year", raw_item.get("Year", raw_item.get("year"))
+        )
+        description = str(
+            raw_item.get("description", raw_item.get("Plot", ""))
+        ).strip()
+        poster_url = str(
+            raw_item.get("poster", raw_item.get("Poster", ""))
+        ).strip()
+        external_id = str(
+            raw_item.get("imdb_id", raw_item.get("imdbID", ""))
+        ).strip()
+
+        if category is None or not title:
+            continue
+        if external_id and external_id in seen_ids:
+            continue
+
+        try:
+            release_year = int(str(raw_year).strip().split("-", 1)[0])
+        except (TypeError, ValueError):
+            continue
+
+        if release_year <= 0:
+            continue
+        if description in {"", "N/A"}:
+            description = "No description available."
+        if poster_url == "N/A":
+            poster_url = ""
+        if category == "song" and not poster_url:
+            poster_url = DEFAULT_SONG_POSTER
+
+        category_counts[category] = category_counts.get(category, 0) + 1
+        media_id = _CATEGORY_ID_BASE[category] + category_counts[category]
+        normalized.append(
+            (media_id, title, category, description, release_year, poster_url)
+        )
+        if external_id:
+            seen_ids.add(external_id)
+
+    return normalized
+
+
+SEED_MEDIA = load_seed_media()
 
 
 class DuplicateReviewError(ValueError):
@@ -80,7 +151,8 @@ class Database:
                     title TEXT NOT NULL,
                     category TEXT NOT NULL CHECK (category IN ('movie', 'web_show', 'song')),
                     description TEXT NOT NULL,
-                    release_year INTEGER NOT NULL CHECK (release_year > 0)
+                    release_year INTEGER NOT NULL CHECK (release_year > 0),
+                    poster_url TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS reviews (
@@ -117,10 +189,26 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
                 """
             )
+            media_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(media)").fetchall()
+            }
+            if "poster_url" not in media_columns:
+                connection.execute(
+                    "ALTER TABLE media ADD COLUMN poster_url TEXT NOT NULL DEFAULT ''"
+                )
             connection.executemany(
                 """
-                INSERT OR IGNORE INTO media (id, title, category, description, release_year)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO media (
+                    id, title, category, description, release_year, poster_url
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    category = excluded.category,
+                    description = excluded.description,
+                    release_year = excluded.release_year,
+                    poster_url = excluded.poster_url
                 """,
                 SEED_MEDIA,
             )
@@ -129,7 +217,12 @@ class Database:
     def _media_from_row(row: sqlite3.Row) -> Media:
         """Convert a media database row into its category-specific model."""
         return MediaFactory.create(
-            row["id"], row["title"], row["category"], row["description"], row["release_year"]
+            row["id"],
+            row["title"],
+            row["category"],
+            row["description"],
+            row["release_year"],
+            row["poster_url"] if "poster_url" in row.keys() else "",
         )
 
     @staticmethod
@@ -305,7 +398,7 @@ class Database:
         with self._connection() as connection:
             rows = connection.execute(
                 """
-                SELECT m.id, m.title, m.category, m.release_year,
+                SELECT m.id, m.title, m.category, m.release_year, m.poster_url,
                        AVG(r.rating) AS average_rating, COUNT(r.id) AS review_count
                 FROM media AS m
                 JOIN reviews AS r ON r.media_id = m.id
@@ -320,21 +413,29 @@ class Database:
         with self._connection() as connection:
             if connection.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
                 raise ValueError(f"User {user_id} was not found.")
-            preferred_rows = connection.execute(
+            category_rows = connection.execute(
                 """
-                SELECT m.category
+                SELECT m.category, AVG(r.rating) AS average_rating,
+                       COUNT(r.id) AS review_count
                 FROM reviews AS r
                 JOIN media AS m ON m.id = r.media_id
-                WHERE r.user_id = ? AND r.rating >= 4
+                WHERE r.user_id = ?
+                GROUP BY m.category
                 """,
                 (user_id,),
             ).fetchall()
-            preferred_categories = {row["category"] for row in preferred_rows}
+            category_preferences = {
+                row["category"]: {
+                    "average_rating": row["average_rating"],
+                    "review_count": row["review_count"],
+                }
+                for row in category_rows
+            }
             prior_row = connection.execute("SELECT AVG(rating) AS average FROM reviews").fetchone()
             prior = prior_row["average"] or 0
             candidate_rows = connection.execute(
                 """
-                SELECT m.id, m.title, m.category, m.release_year,
+                SELECT m.id, m.title, m.category, m.release_year, m.poster_url,
                        AVG(r.rating) AS average_rating, COUNT(r.id) AS review_count
                 FROM media AS m
                 JOIN reviews AS r ON r.media_id = m.id
@@ -353,14 +454,32 @@ class Database:
         for row in candidate_rows:
             count = row["review_count"]
             average = row["average_rating"]
-            score = (count / (count + prior_strength)) * average + (
+            community_score = (count / (count + prior_strength)) * average + (
                 prior_strength / (count + prior_strength)
             ) * prior
+            preference = category_preferences.get(row["category"])
+            category_average = (
+                preference["average_rating"] if preference is not None else prior
+            )
+            category_review_count = (
+                preference["review_count"] if preference is not None else 0
+            )
+            category_affinity = (
+                (category_review_count / (category_review_count + 2)) * category_average
+                + (2 / (category_review_count + 2)) * prior
+                if preference is not None
+                else prior
+            )
+            score = community_score + (category_affinity - prior) * 0.35
             recommendations.append(
                 {
                     **dict(row),
                     "score": score,
-                    "preferred_category": row["category"] in preferred_categories,
+                    "preferred_category": (
+                        preference is not None and category_affinity >= 4
+                    ),
+                    "category_average_rating": category_average,
+                    "category_review_count": category_review_count,
                 }
             )
         recommendations.sort(
