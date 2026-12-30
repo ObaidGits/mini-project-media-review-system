@@ -16,7 +16,7 @@ Streamlit UI -> FastAPI -> same review service
 
 SQLite is always the source of truth. Redis only caches media reviews, rating summaries, and the top-rated list for five minutes. A cache miss or unavailable Redis falls back to SQLite.
 
-The database is created automatically when you run a CLI command or start the backend. It starts with nine sample titles: movies 101–103, web shows 201–203, and songs 301–303. A user can review each title once. Ratings range from 1 to 5; whole numbers and one decimal place are accepted. Longer decimals are rounded to one decimal using standard half-up rounding, and ratings are displayed with one decimal place.
+The database is created automatically when you run a CLI command or start the backend. It is seeded from `data\medias.json`. A user can review each title once. Ratings range from 1 to 5; whole numbers and one decimal place are accepted. Longer decimals are rounded to one decimal using standard half-up rounding, and ratings are displayed with one decimal place.
 
 ## Interactive mode
 
@@ -157,6 +157,47 @@ python -m pytest -q
 ```
 
 The tests use temporary SQLite files and an in-memory Redis substitute, so a Redis server is not required.
+
+## Git commit and push workflow
+
+Check the current status and stage the files you want to include:
+
+```powershell
+git status
+git add .
+git commit -m "Describe your changes"
+```
+
+Push the current `main` branch to one repository:
+
+```powershell
+# GitHub
+git push github main
+
+# EPAM Git
+git push epam main
+```
+
+Push the same commit to both repositories:
+
+```powershell
+git push github main
+git push epam main
+```
+
+If the local `pushall` alias is configured, the two pushes can be run as:
+
+```powershell
+git pushall main
+```
+
+To configure the alias in this repository:
+
+```powershell
+git config alias.pushall '!f() { git push github "$@" && git push epam "$@" ; }; f'
+```
+
+Run `git pushall main` only after committing. Git does not automatically commit or push local changes.
 
 ## Project files
 
