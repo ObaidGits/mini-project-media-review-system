@@ -7,6 +7,7 @@ CLI or web presentation code.
 """
 
 import json
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -32,6 +33,34 @@ _CATEGORY_MAP = {
     "song": "song",
 }
 _CATEGORY_ID_BASE = {"movie": 100, "web_show": 200, "song": 300}
+USERNAME_PATTERN = re.compile(r"[a-z][a-z0-9._-]{2,31}\Z")
+
+
+def normalize_username(value: str) -> str:
+    """Validate a username and return its case-insensitive canonical form."""
+    username = value.strip().lower()
+    if not USERNAME_PATTERN.fullmatch(username):
+        raise ValueError(
+            "Username must be 3–32 characters, start with a letter, and contain "
+            "only letters, numbers, dots, underscores, or hyphens."
+        )
+    return username
+
+
+def _username_base(name: str) -> str:
+    """Create a valid readable username base from a display name."""
+    base = re.sub(r"[^a-z0-9._-]+", "-", name.casefold()).strip("._-")
+    if not base or not base[0].isalpha():
+        base = f"user-{base}" if base else "user"
+    if len(base) < 3:
+        base = f"{base}-user"
+    return base[:32]
+
+
+def _username_with_suffix(base: str, suffix: str) -> str:
+    """Add a uniqueness suffix without exceeding the username length limit."""
+    suffix_text = f"-{suffix}"
+    return f"{base[: 32 - len(suffix_text)]}{suffix_text}"
 
 
 def load_seed_media(path: str | Path = SEED_MEDIA_JSON) -> list[tuple]:
@@ -145,6 +174,7 @@ class Database:
                 CREATE TABLE IF NOT EXISTS users (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+                    username TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                 );
 
@@ -203,6 +233,54 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
                 """
             )
+            user_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(users)").fetchall()
+            }
+            if "username" not in user_columns:
+                connection.execute("ALTER TABLE users ADD COLUMN username TEXT")
+            used_usernames: set[str] = set()
+            for user_row in connection.execute(
+                "SELECT id, name, username FROM users ORDER BY id"
+            ).fetchall():
+                username = user_row["username"]
+                try:
+                    username = normalize_username(username) if username else ""
+                except ValueError:
+                    username = ""
+                if not username or username.casefold() in used_usernames:
+                    base = _username_base(user_row["name"])
+                    username = base
+                    suffix = user_row["id"]
+                    while username.casefold() in used_usernames:
+                        username = _username_with_suffix(base, suffix)
+                        suffix += 1
+                connection.execute(
+                    "UPDATE users SET username = ? WHERE id = ?",
+                    (username, user_row["id"]),
+                )
+                used_usernames.add(username.casefold())
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username "
+                "ON users(username COLLATE NOCASE)"
+            )
+            connection.executescript(
+                """
+                CREATE TRIGGER IF NOT EXISTS users_username_required_insert
+                BEFORE INSERT ON users
+                WHEN NEW.username IS NULL OR length(trim(NEW.username)) = 0
+                BEGIN
+                    SELECT RAISE(ABORT, 'username is required');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS users_username_required_update
+                BEFORE UPDATE OF username ON users
+                WHEN NEW.username IS NULL OR length(trim(NEW.username)) = 0
+                BEGIN
+                    SELECT RAISE(ABORT, 'username is required');
+                END;
+                """
+            )
             media_columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(media)").fetchall()
@@ -242,24 +320,49 @@ class Database:
     @staticmethod
     def _user_from_row(row: sqlite3.Row) -> User:
         """Convert a user database row into a User model."""
-        return User(row["id"], row["name"], row["created_at"])
+        return User(row["id"], row["name"], row["username"], row["created_at"])
 
     @staticmethod
     def _review_from_row(row: sqlite3.Row) -> Review:
         """Convert a review database row into a Review model."""
         return Review(
             row["id"], row["user_id"], row["media_id"], float(row["rating"]),
-            row["comment"], row["created_at"]
+            row["comment"], row["created_at"],
+            row["user_name"] if "user_name" in row.keys() else None,
         )
 
-    def register_user(self, name: str, password: str) -> User:
-        """Store a user and salted password hash, then return the new user."""
+    def register_user(
+        self, name: str, password: str, username: str | None = None
+    ) -> User:
+        """Store a unique username and salted password hash for a new user."""
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("User name cannot be empty.")
+        clean_username = (
+            normalize_username(username) if username is not None else None
+        )
         password_salt, password_digest = hash_password(password)
         with self._connection() as connection:
-            cursor = connection.execute("INSERT INTO users (name) VALUES (?)", (clean_name,))
+            base = _username_base(clean_name)
+            suffix = 1
+            while True:
+                candidate = clean_username or (
+                    base if suffix == 1 else _username_with_suffix(base, suffix)
+                )
+                try:
+                    cursor = connection.execute(
+                        "INSERT INTO users (name, username) VALUES (?, ?)",
+                        (clean_name, candidate),
+                    )
+                    break
+                except sqlite3.IntegrityError as error:
+                    if "users.username" not in str(error):
+                        raise
+                    if clean_username is not None:
+                        raise ValueError(
+                            f"Username '{clean_username}' is already in use."
+                        ) from error
+                    suffix += 1
             connection.execute(
                 """
                 INSERT INTO user_credentials (user_id, password_salt, password_hash)
@@ -317,6 +420,16 @@ class Database:
         """Find a user by ID, returning None when no matching row exists."""
         with self._connection() as connection:
             row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._user_from_row(row) if row else None
+
+    def get_user_by_username(self, username: str) -> User | None:
+        """Find a user by their case-insensitive username."""
+        clean_username = normalize_username(username)
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+                (clean_username,),
+            ).fetchone()
             return self._user_from_row(row) if row else None
 
     def list_users(self) -> list[User]:
@@ -377,7 +490,15 @@ class Database:
                         f"User {user_id} has already reviewed media item {media_id}."
                     ) from error
                 raise
-            row = connection.execute("SELECT * FROM reviews WHERE id = ?", (cursor.lastrowid,)).fetchone()
+            row = connection.execute(
+                """
+                SELECT r.*, u.name AS user_name
+                FROM reviews AS r
+                JOIN users AS u ON u.id = r.user_id
+                WHERE r.id = ?
+                """,
+                (cursor.lastrowid,),
+            ).fetchone()
             review = self._review_from_row(row)
             if notification_handler is not None:
                 notification_handler(connection, review)
@@ -387,7 +508,13 @@ class Database:
         """Return a media item's reviews, newest first."""
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT * FROM reviews WHERE media_id = ? ORDER BY created_at DESC, id DESC",
+                """
+                SELECT r.*, u.name AS user_name
+                FROM reviews AS r
+                JOIN users AS u ON u.id = r.user_id
+                WHERE r.media_id = ?
+                ORDER BY r.created_at DESC, r.id DESC
+                """,
                 (media_id,),
             ).fetchall()
             return [self._review_from_row(row) for row in rows]

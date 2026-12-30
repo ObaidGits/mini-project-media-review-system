@@ -5,6 +5,7 @@ SQLite stores only the token's SHA-256 hash, user ID, and expiration time.
 """
 
 import hashlib
+import re
 import secrets
 import sqlite3
 import time
@@ -13,26 +14,52 @@ from pathlib import Path
 from database import Database
 
 SESSION_LIFETIME_SECONDS = 30 * 24 * 60 * 60
+DEFAULT_SESSION_PROFILE = "default"
+_SESSION_PROFILE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
+
+
+def normalize_session_profile(profile: str) -> str:
+    """Validate a CLI session profile and return its canonical lowercase name."""
+    normalized = profile.strip().lower()
+    if not _SESSION_PROFILE_PATTERN.fullmatch(normalized):
+        raise ValueError(
+            "Session profile must start with a letter or number and contain "
+            "only letters, numbers, '.', '_' or '-'; maximum length is 64."
+        )
+    return normalized
 
 
 class SessionManager:
-    """Create, find, and end the current user's local CLI session."""
+    """Create, find, and end one named local CLI session."""
 
-    def __init__(self, database: Database) -> None:
-        """Bind this session store to one database and current OS user."""
+    def __init__(
+        self, database: Database, profile: str = DEFAULT_SESSION_PROFILE
+    ) -> None:
+        """Bind a CLI session profile to one database and current OS user.
+
+        The default profile keeps using the original token-file path. Named
+        profiles get separate files, allowing multiple CLI accounts to stay
+        logged in for the same database without replacing one another.
+        """
         self.database = database
+        self.profile = normalize_session_profile(profile)
         database_key = hashlib.sha256(
             str(database.path.resolve()).encode("utf-8")
         ).hexdigest()
-        self.session_file = (
-            Path.home() / ".media_review" / "sessions" / f"{database_key}.token"
-        )
+        session_directory = Path.home() / ".media_review" / "sessions"
+        if self.profile == DEFAULT_SESSION_PROFILE:
+            session_name = f"{database_key}.token"
+        else:
+            # Keep the profile suffix short enough for Windows path limits.
+            profile_key = hashlib.sha256(self.profile.encode("utf-8")).hexdigest()[:16]
+            session_name = f"{database_key}-{profile_key}.token"
+        self.session_file = session_directory / session_name
 
     def login(self, user_id: int, password: str) -> None:
         """Verify credentials and save a new 30-day local session.
 
-        The existing session is revoked first, so a database supports one active
-        CLI login for the current operating-system user at a time.
+        Any prior login for this profile is revoked first. Other profiles and
+        API sessions remain active.
         """
         if not self.database.verify_password(user_id, password):
             raise ValueError("Invalid user ID or password.")

@@ -1,9 +1,14 @@
+from cache import RedisCache
+
+
 def test_review_cache_is_populated_used_and_invalidated(service, memory_redis, monkeypatch):
     """Cache review reads, use the cache on hits, and clear entries after a review."""
     user = service.register_user("Rin", "rin-password")
 
     assert service.get_reviews_for_media(101) == []
-    assert "media-review:reviews:101" in memory_redis.values
+    reviews_key = service._cache_key("reviews:101")
+    rating_key = service._cache_key("rating:101")
+    assert reviews_key in memory_redis.values
     monkeypatch.setattr(
         service.database,
         "get_reviews_for_media",
@@ -13,11 +18,29 @@ def test_review_cache_is_populated_used_and_invalidated(service, memory_redis, m
     monkeypatch.undo()
 
     service.submit_review(user.id, 101, 5, "Wonderful")
-    assert "media-review:reviews:101" not in memory_redis.values
-    assert "media-review:rating:101" not in memory_redis.values
+    assert reviews_key not in memory_redis.values
+    assert rating_key not in memory_redis.values
 
     assert [review.rating for review in service.get_reviews_for_media(101)] == [5.0]
     assert service.get_media_rating(101) == {"average_rating": 5.0, "review_count": 1}
+
+
+def test_cache_entries_are_isolated_by_database_file(tmp_path, memory_redis):
+    """Prevent same-ID media in different databases sharing cached ratings."""
+    from database import Database
+    from services import MediaReviewService
+
+    first = MediaReviewService(
+        Database(tmp_path / "first.db"), RedisCache(client=memory_redis)
+    )
+    second = MediaReviewService(
+        Database(tmp_path / "second.db"), RedisCache(client=memory_redis)
+    )
+    user = first.register_user("Reviewer", "reviewer-password")
+    first.submit_review(user.id, 101, 5, "Excellent")
+
+    assert first.get_media_rating(101) == {"average_rating": 5.0, "review_count": 1}
+    assert second.get_media_rating(101) == {"average_rating": None, "review_count": 0}
 
 
 def test_recommendations_exclude_reviewed_media_and_use_review_count(service):

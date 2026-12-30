@@ -6,6 +6,7 @@ from media_review import format_timestamp, main
 def test_cli_register_and_list_users(tmp_path, capsys, monkeypatch):
     """Persist a registered user across separate CLI invocations."""
     database_path = str(tmp_path / "cli.db")
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "taylor")
     monkeypatch.setattr("media_review.getpass.getpass", lambda _prompt: "taylor-password")
 
     assert main(["--database", database_path, "--register", "Taylor"]) == 0
@@ -28,13 +29,21 @@ def test_cli_without_command_keeps_menu_open_after_login(
         "media_review.getpass.getpass", lambda _prompt: "menu-password"
     )
     Database(database_path).register_user("Menu user", "menu-password")
-    choices = iter(["a", "1", "1", "0", "3", "101", "0", "4.5", "Nice review", "0"])
+    choices = iter(
+        ["a", "1", "1", "0", "3", "101", "", "0", "4.5", "Nice review", "0"]
+    )
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(choices))
 
     assert main(["--database", database_path]) == 0
 
     output = capsys.readouterr().out
-    assert "Logged in as Menu user" in output
+    selected_media = Database(database_path).get_media(101)
+    assert selected_media is not None
+    assert "Logged in as Menu user (@menu-user" in output
+    assert (
+        f"Selected: {selected_media.title} "
+        f"[{selected_media.category}, {selected_media.release_year}]"
+    ) in output
     assert "Rating must be a number from 1 to 5." in output
     assert "Review 1 submitted for media 101 (4.5/5)." in output
     assert "Goodbye." in output
@@ -67,6 +76,7 @@ def test_cli_requires_login_for_reviews_and_uses_logged_in_user(
     database_path = str(tmp_path / "auth.db")
     home = tmp_path / "home"
     monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "alex")
     monkeypatch.setattr("media_review.getpass.getpass", lambda _prompt: "alex-password")
 
     assert main(["--database", database_path, "--register", "Alex"]) == 0
@@ -74,8 +84,8 @@ def test_cli_requires_login_for_reviews_and_uses_logged_in_user(
     assert result == 1
     assert "Log in first" in capsys.readouterr().err
 
-    assert main(["--database", database_path, "--login", "1"]) == 0
-    assert "Logged in as Alex" in capsys.readouterr().out
+    assert main(["--database", database_path, "--login", "alex"]) == 0
+    assert "Logged in as Alex (@alex" in capsys.readouterr().out
     assert main(["--database", database_path, "--review", "101", "4.56", "Great"]) == 0
     assert "(4.6/5)" in capsys.readouterr().out
     assert Database(database_path).get_reviews_for_media(101)[0].rating == 4.6
@@ -91,6 +101,9 @@ def test_cli_requires_login_for_reviews_and_uses_logged_in_user(
     assert f"{top_media.title} [movie] - 4.6/5" in capsys.readouterr().out
 
     assert main(["--database", database_path, "--logout"]) == 0
+    assert main(["--database", database_path, "--login", "1"]) == 0
+    assert "Logged in as Alex (@alex" in capsys.readouterr().out
+    assert main(["--database", database_path, "--logout"]) == 0
     assert main(["--database", database_path, "--favorite", "102"]) == 1
     assert "Log in first" in capsys.readouterr().err
 
@@ -100,12 +113,37 @@ def test_cli_rejects_mismatched_registration_passwords(tmp_path, capsys, monkeyp
     from database import Database
 
     responses = iter(("first-password", "second-password"))
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "riley")
     monkeypatch.setattr("media_review.getpass.getpass", lambda _prompt: next(responses))
     database_path = str(tmp_path / "mismatch.db")
 
     assert main(["--database", database_path, "--register", "Riley"]) == 1
     assert "Passwords do not match" in capsys.readouterr().err
     assert Database(database_path).list_users() == []
+
+
+def test_cli_catalogue_is_compact_and_details_show_full_information(
+    tmp_path, capsys
+):
+    """Keep list output short and expose long-form details only on request."""
+    from database import Database
+
+    database_path = str(tmp_path / "catalogue.db")
+    media = Database(database_path).get_media(101)
+    assert media is not None
+
+    assert main(["--database", database_path, "--list"]) == 0
+    listing = capsys.readouterr().out
+    assert "ID" in listing and "TYPE" in listing and "TITLE" in listing
+    assert media.title in listing
+    assert "Description:" not in listing
+    assert "Poster URL:" not in listing
+
+    assert main(["--database", database_path, "--details", "101"]) == 0
+    details = capsys.readouterr().out
+    assert f"Media 101: {media.title}" in details
+    assert "Description:" in details
+    assert "Average rating: Not rated (0 reviews)" in details
 
 
 def test_cli_watch_prints_new_notifications_until_interrupted(
@@ -211,3 +249,34 @@ def test_cli_status_reports_missing_seeded_media(tmp_path, capsys, monkeypatch):
     assert "media 57/58 seeded" in output
     assert "missing seeded media IDs: 101" in output
     assert "Overall status: READY WITH WARNINGS" in output
+
+
+def test_cli_session_profile_selects_the_matching_login(
+    tmp_path, capsys, monkeypatch
+):
+    """Route one-shot CLI commands through the selected session profile."""
+    from database import Database
+    from sessions import SessionManager
+
+    database_path = tmp_path / "named-profile.db"
+    monkeypatch.setattr(
+        Path, "home", staticmethod(lambda: tmp_path / "named-profile-home")
+    )
+    database = Database(database_path)
+    user = database.register_user("Profile user", "profile-password")
+    SessionManager(database, "work-terminal").login(
+        user.id, "profile-password"
+    )
+
+    result = main(
+        [
+            "--database",
+            str(database_path),
+            "--session-profile",
+            "WORK-Terminal",
+            "--whoami",
+        ]
+    )
+
+    assert result == 0
+    assert f"Logged in as {user.name}" in capsys.readouterr().out

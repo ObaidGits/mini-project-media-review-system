@@ -18,7 +18,7 @@ from backend.auth import (
     get_authenticated_session,
 )
 from backend.schemas import LoginRequest, RegisterRequest, ReviewRequest, SessionResponse
-from database import DEFAULT_DATABASE, Database
+from database import DEFAULT_DATABASE, Database, DuplicateReviewError
 from env_config import load_project_environment
 from services import MediaReviewService
 
@@ -67,13 +67,16 @@ def create_app(database: Database | None = None) -> FastAPI:
     ) -> SessionResponse:
         """Create an account and start its first API session."""
         try:
-            user = database.register_user(payload.name, payload.password)
+            user = database.register_user(
+                payload.name, payload.password, payload.username
+            )
             token, lifetime = create_api_session(database, user.id)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return SessionResponse(
             user_id=user.id,
             name=user.name,
+            username=user.username,
             access_token=token,
             expires_in=lifetime,
         )
@@ -83,16 +86,29 @@ def create_app(database: Database | None = None) -> FastAPI:
         payload: LoginRequest,
         database: Database = Depends(database_for),
     ) -> SessionResponse:
-        """Verify a user's password and issue an API bearer token."""
-        if not database.verify_password(payload.user_id, payload.password):
-            raise HTTPException(status_code=401, detail="Invalid user ID or password.")
-        user = database.get_user(payload.user_id)
-        if user is None:
-            raise HTTPException(status_code=401, detail="Invalid user ID or password.")
+        """Verify a username or legacy user ID and issue an API bearer token."""
+        if (payload.user_id is None) == (payload.username is None):
+            raise HTTPException(
+                status_code=422,
+                detail="Provide exactly one of user_id or username.",
+            )
+        try:
+            user = (
+                database.get_user(payload.user_id)
+                if payload.user_id is not None
+                else database.get_user_by_username(payload.username or "")
+            )
+        except ValueError:
+            user = None
+        if user is None or not database.verify_password(user.id, payload.password):
+            raise HTTPException(
+                status_code=401, detail="Invalid user ID, username, or password."
+            )
         token, lifetime = create_api_session(database, user.id)
         return SessionResponse(
             user_id=user.id,
             name=user.name,
+            username=user.username,
             access_token=token,
             expires_in=lifetime,
         )
@@ -159,6 +175,11 @@ def create_app(database: Database | None = None) -> FastAPI:
             review = service.submit_review(
                 session.user_id, media_id, payload.rating, payload.comment
             )
+        except DuplicateReviewError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="You have already reviewed this title.",
+            ) from error
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return asdict(review)

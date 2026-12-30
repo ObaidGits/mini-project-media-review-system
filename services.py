@@ -6,6 +6,7 @@ SQL and the interfaces translate application results for their users.
 """
 
 from dataclasses import asdict
+from hashlib import sha256
 
 from cache import RedisCache
 from database import Database
@@ -24,16 +25,29 @@ class MediaReviewService:
         """Set up service dependencies and attach the favorite notifier."""
         self.database = database
         self.cache = cache or RedisCache()
+        self._cache_namespace = sha256(
+            str(database.path.resolve()).encode("utf-8")
+        ).hexdigest()[:16]
         self.review_events = ReviewEventSubject()
         self.review_events.attach(FavoriteNotificationObserver())
 
-    def register_user(self, name: str, password: str) -> User:
+    def _cache_key(self, key: str) -> str:
+        """Keep cached records from separate SQLite files isolated."""
+        return f"media-review:{self._cache_namespace}:{key}"
+
+    def register_user(
+        self, name: str, password: str, username: str | None = None
+    ) -> User:
         """Register a password-protected user and return the saved record."""
-        return self.database.register_user(name, password)
+        return self.database.register_user(name, password, username)
 
     def get_user(self, user_id: int) -> User | None:
         """Find one user by ID, or return None when it does not exist."""
         return self.database.get_user(user_id)
+
+    def get_user_by_username(self, username: str) -> User | None:
+        """Find one user by username, ignoring username letter case."""
+        return self.database.get_user_by_username(username)
 
     def list_users(self) -> list[User]:
         """Return all registered users."""
@@ -62,9 +76,9 @@ class MediaReviewService:
             user_id, media_id, rating, comment, self.review_events.notify
         )
         self.cache.invalidate(
-            f"media-review:reviews:{media_id}",
-            f"media-review:rating:{media_id}",
-            "media-review:top-rated",
+            self._cache_key(f"reviews:{media_id}"),
+            self._cache_key(f"rating:{media_id}"),
+            self._cache_key("top-rated"),
         )
         return review
 
@@ -75,7 +89,7 @@ class MediaReviewService:
         application's normal return type. A cache miss reads SQLite and stores
         the result for later calls.
         """
-        key = f"media-review:reviews:{media_id}"
+        key = self._cache_key(f"reviews:{media_id}")
         cached = self.cache.get_json(key)
         if isinstance(cached, list):
             return [
@@ -92,7 +106,7 @@ class MediaReviewService:
 
     def get_media_rating(self, media_id: int) -> dict[str, float | int | None]:
         """Get cached or calculated average-rating and review-count statistics."""
-        key = f"media-review:rating:{media_id}"
+        key = self._cache_key(f"rating:{media_id}")
         cached = self.cache.get_json(key)
         if isinstance(cached, dict):
             return cached
@@ -106,7 +120,7 @@ class MediaReviewService:
 
     def get_top_rated(self) -> list[dict[str, object]]:
         """Get the cached top-rated list or calculate it from SQLite."""
-        key = "media-review:top-rated"
+        key = self._cache_key("top-rated")
         cached = self.cache.get_json(key)
         if isinstance(cached, list):
             return cached

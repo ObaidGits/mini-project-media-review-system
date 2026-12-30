@@ -16,11 +16,11 @@ Streamlit UI -> FastAPI -> same review service
 
 SQLite is always the source of truth. Redis only caches media reviews, rating summaries, and the top-rated list for five minutes. A cache miss or unavailable Redis falls back to SQLite.
 
-The database is created automatically when you run a CLI command or start the backend. It starts with nine sample titles: movies 101–103, web shows 201–203, and songs 301–303. A user can review each title once. Ratings range from 1 to 5; whole numbers and one decimal place are accepted. Longer decimals are rounded to one decimal using standard half-up rounding, and ratings are displayed with one decimal place.
+The database is created automatically when you run a CLI command or start the backend. It starts with 58 sample titles: movies 101–129, web shows 201–219, and songs 301–310. A user can review each title once. Ratings range from 1 to 5; whole numbers and one decimal place are accepted. Longer decimals are rounded to one decimal using standard half-up rounding, and ratings are displayed with one decimal place.
 
 ## Interactive mode
 
-Run `python media_review.py` (or `python media_review.py --interactive`) to open a menu that stays open after each action. Log in once under **Account options**; protected actions use that saved session until you log out or it expires. Choose `0` to quit. The existing one-command flags remain available for scripts.
+Run `python media_review.py` (or `python media_review.py --interactive`) to open a menu that stays open after each action. Log in with a user ID or username under **Account options**; protected actions use that saved session until you log out or it expires. Catalogue lists show a compact ID/type/year/title row; use the details menu option or `--details MEDIA_ID` to see the description and rating summary. Choose `0` to quit. The existing one-command flags remain available for scripts.
 
 Timestamps are stored in UTC and displayed in India Standard Time (IST).
 
@@ -62,17 +62,20 @@ python -m streamlit run frontend/streamlit_app.py
 
 Open the Streamlit URL printed in the second terminal (usually `http://localhost:8501`). FastAPI's interactive API documentation is available at `http://127.0.0.1:8000/docs`; its health check is `http://127.0.0.1:8000/api/health`. Log in or create an account in the UI to submit reviews, add favorites, see recommendations, and read notifications. Browsing and searching the catalogue do not require login.
 
+The UI keeps sign-in and sign-up in the global header and puts discovery, recommendations, reviews, and notifications in direct sidebar navigation. Signed-in users can open the notification bell to see the newest unread activity; the unread indicator refreshes every 30 seconds while the app is open. Media reviews use a 1–5 star selector, show the selected numeric rating, and display reviewer names. Duplicate reviews trigger a visible alert while preserving the user's draft; successful submissions clear the rating and comment.
+
 The web login token is held in Streamlit's per-browser session state; FastAPI stores only its hash in the existing SQLite `sessions` table. The API and CLI use the same service and database implementation. Stop each process with Ctrl+C.
 
 If PowerShell prevents environment activation, run `.\.venv\Scripts\python.exe` instead of `python`.
 
 ## Try it
 
-On a new database, register users and log in. Registration and login ask for passwords without echoing them:
+On a new database, register users and log in. Registration asks for a display name and unique username. Passwords are entered without echoing:
 
 ```powershell
 python media_review.py --register "Alex"
 python media_review.py --register "Sam"
+python media_review.py --login alex
 python media_review.py --login 1
 python media_review.py --whoami
 python media_review.py --list
@@ -83,7 +86,14 @@ python media_review.py --reviews 101
 python media_review.py --logout
 ```
 
-Registration prints the new user's ID; use that ID for `--login`. One active login is selected per database for your operating-system account; sessions last 30 days. User-specific actions use that logged-in user, so you cannot submit reviews or manage notifications as another user. Use `--users` to see account IDs. Existing accounts created before password login was added remain in the database, but cannot log in; create a new password-enabled account to use protected actions.
+Registration prints the new user's ID and username; either can be used for `--login`. Usernames are unique and case-insensitive. Existing databases receive usernames automatically during schema initialization without changing user IDs. Sessions last 30 days. Each CLI session profile has an independent login, so multiple terminals can use different accounts or separate sessions for the same account:
+
+```powershell
+python media_review.py --session-profile work --login alex
+python media_review.py --session-profile personal --login 1
+```
+
+User-specific actions use the selected profile's logged-in user, so an arbitrary user ID cannot be supplied to submit reviews or manage notifications. Use `--users` to see account IDs and usernames. Existing accounts created before password login was added remain in the database, but cannot log in until a password-enabled account is registered.
 
 Useful commands:
 
@@ -91,6 +101,7 @@ Useful commands:
 |---|---|
 | Check Python, Redis, and database status | `python media_review.py --status` |
 | List or search titles | `python media_review.py --list` / `python media_review.py --search "Clock"` |
+| Show full details and rating summary | `python media_review.py --details 101` |
 | List users | `python media_review.py --users` |
 | Show reviews for a title | `python media_review.py --reviews 101` |
 | Show your reviews | `python media_review.py --user-reviews` |

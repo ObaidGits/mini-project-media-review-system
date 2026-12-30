@@ -22,7 +22,11 @@ from database import DEFAULT_DATABASE, SEED_MEDIA, Database
 from models import Media, Review
 from ratings import normalize_rating
 from services import MediaReviewService
-from sessions import SessionManager
+from sessions import (
+    DEFAULT_SESSION_PROFILE,
+    SessionManager,
+    normalize_session_profile,
+)
 from time_utils import format_timestamp
 
 
@@ -48,6 +52,14 @@ def positive_seconds(value: str) -> float:
     return parsed
 
 
+def session_profile(value: str) -> str:
+    """Validate a CLI session profile for argparse."""
+    try:
+        return normalize_session_profile(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the parser that defines all supported CLI commands."""
     parser = argparse.ArgumentParser(
@@ -61,6 +73,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.getenv("MEDIA_REVIEW_DB", str(DEFAULT_DATABASE)),
         help="SQLite database file (default: MEDIA_REVIEW_DB or project data folder)",
     )
+    parser.add_argument(
+        "--session-profile",
+        type=session_profile,
+        default=os.getenv(
+            "MEDIA_REVIEW_SESSION_PROFILE", DEFAULT_SESSION_PROFILE
+        ),
+        metavar="NAME",
+        help=(
+            "use an isolated CLI login profile (default: "
+            "MEDIA_REVIEW_SESSION_PROFILE or 'default')"
+        ),
+    )
     commands = parser.add_mutually_exclusive_group()
     commands.add_argument(
         "--interactive", action="store_true", help="open the interactive menu"
@@ -72,7 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_argument("--list", action="store_true", help="list all media")
     commands.add_argument("--search", metavar="TEXT", help="search media titles")
     commands.add_argument("--register", metavar="NAME", help="register a password-protected user")
-    commands.add_argument("--login", type=positive_integer, metavar="USER_ID", help="log in as a user")
+    commands.add_argument(
+        "--login",
+        metavar="USER_ID_OR_USERNAME",
+        help="log in using a user ID or username",
+    )
     commands.add_argument("--logout", action="store_true", help="end the current CLI session")
     commands.add_argument("--whoami", action="store_true", help="show the logged-in user")
     commands.add_argument("--user", type=positive_integer, metavar="USER_ID", help="view a user")
@@ -83,6 +111,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands.add_argument("--bulk-review", metavar="CSV_FILE", help="submit reviews from CSV")
     commands.add_argument("--reviews", type=positive_integer, metavar="MEDIA_ID", help="view media reviews")
+    commands.add_argument(
+        "--details", type=positive_integer, metavar="MEDIA_ID",
+        help="show full details and rating summary for one title"
+    )
     commands.add_argument(
         "--user-reviews", action="store_true", help="view the logged-in user's reviews"
     )
@@ -109,16 +141,30 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _print_media(media_items: list[Media]) -> None:
-    """Print media records in the CLI's standard display format."""
+    """Print a compact, aligned catalogue without descriptions or poster URLs."""
     if not media_items:
         print("No media found.")
         return
+    print(f"{'ID':>5}  {'TYPE':<8}  {'YEAR':>4}  TITLE")
+    print("-" * 76)
     for media in media_items:
-        print(
-            f"{media.id}: {media.title} [{media.category}, {media.release_year}] "
-            f"- {media.description}"
-            f"{f' | Poster: {media.poster_url}' if media.poster_url else ''}"
-        )
+        title = media.title if len(media.title) <= 52 else f"{media.title[:49]}..."
+        print(f"{media.id:>5}  {media.category:<8}  {media.release_year:>4}  {title}")
+
+
+def _print_media_details(
+    media: Media, rating: dict[str, float | int | None]
+) -> None:
+    """Print full information for one selected title and its rating summary."""
+    average_rating = rating["average_rating"]
+    average_text = f"{average_rating:.1f}/5" if average_rating is not None else "Not rated"
+    print(f"Media {media.id}: {media.title}")
+    print(f"Type: {media.category}")
+    print(f"Year: {media.release_year}")
+    print(f"Description: {media.description}")
+    print(f"Average rating: {average_text} ({rating['review_count']} reviews)")
+    if media.poster_url:
+        print(f"Poster URL: {media.poster_url}")
 
 
 def _print_reviews(reviews: list[Review]) -> None:
@@ -266,7 +312,7 @@ def _require_session(sessions: SessionManager) -> int:
     """Return the logged-in user ID or stop a protected command."""
     user_id = sessions.current_user_id()
     if user_id is None:
-        raise ValueError("Log in first with --login USER_ID.")
+        raise ValueError("Log in first with --login USER_ID_OR_USERNAME.")
     return user_id
 
 
@@ -302,19 +348,26 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
     elif args.search is not None:
         _print_media(service.search_media(args.search))
     elif args.register is not None:
+        username = input("Username (3-32 characters): ").strip()
         password = getpass.getpass("Password (8 characters minimum): ")
         confirmation = getpass.getpass("Confirm password: ")
         if password != confirmation:
             raise ValueError("Passwords do not match.")
-        user = service.register_user(args.register, password)
-        print(f"Registered user {user.id}: {user.name}")
+        user = service.register_user(args.register, password, username)
+        print(f"Registered user {user.id}: {user.name} (@{user.username})")
     elif args.login is not None:
-        password = getpass.getpass("Password: ")
-        sessions.login(args.login, password)
-        user = service.get_user(args.login)
+        identifier = args.login.strip()
+        if not identifier:
+            raise ValueError("Enter a user ID or username.")
+        if identifier.isascii() and identifier.isdigit():
+            user = service.get_user(int(identifier))
+        else:
+            user = service.get_user_by_username(identifier)
         if user is None:
-            raise ValueError(f"User {args.login} was not found.")
-        print(f"Logged in as {user.name} (user {args.login}).")
+            raise ValueError(f"Account '{identifier}' was not found.")
+        password = getpass.getpass("Password: ")
+        sessions.login(user.id, password)
+        print(f"Logged in as {user.name} (@{user.username}, user {user.id}).")
     elif args.logout:
         sessions.logout()
         print("Logged out.")
@@ -323,13 +376,13 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
         user = service.get_user(user_id)
         if user is None:
             raise ValueError(f"User {user_id} was not found.")
-        print(f"Logged in as {user.name} (user {user_id}).")
+        print(f"Logged in as {user.name} (@{user.username}, user {user_id}).")
     elif args.user is not None:
         user = service.get_user(args.user)
         if user is None:
             raise ValueError(f"User {args.user} was not found.")
         print(
-            f"User {user.id}: {user.name} "
+            f"User {user.id}: {user.name} (@{user.username}) "
             f"(created {format_timestamp(user.created_at)})"
         )
     elif args.users:
@@ -338,7 +391,7 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
             print("No users registered.")
         for user in users:
             print(
-                f"{user.id}: {user.name} "
+                f"{user.id}: {user.name} (@{user.username}) "
                 f"(created {format_timestamp(user.created_at)})"
             )
     elif args.review:
@@ -370,6 +423,11 @@ def _run(args: argparse.Namespace, service: MediaReviewService, sessions: Sessio
         print(
             f"Average rating: {average_text} ({stats['review_count']} reviews)"
         )
+    elif args.details is not None:
+        media = service.get_media(args.details)
+        if media is None:
+            raise ValueError(f"Media item {args.details} was not found.")
+        _print_media_details(media, service.get_media_rating(args.details))
     elif args.user_reviews:
         user_id = _require_session(sessions)
         _print_reviews(service.get_reviews_by_user(user_id))
@@ -482,9 +540,14 @@ def _run_account_menu(
         if choice == "0":
             return
         if choice == "1":
-            user_id = _read_menu_integer("User ID: ")
+            identifier = input("User ID or username: ").strip()
             _run_menu_command(
-                parser, database_path, poll_interval, service, sessions, login=user_id
+                parser,
+                database_path,
+                poll_interval,
+                service,
+                sessions,
+                login=identifier,
             )
         elif choice == "2":
             name = input("Name for the new account: ").strip()
@@ -515,7 +578,7 @@ def _run_interactive(
 ) -> int:
     """Keep the CLI open and return to the menu after each selected action."""
     parser = build_parser()
-    print("Media Review System")
+    print(f"Media Review System (session profile: {sessions.profile})")
     while True:
         try:
             user_id = sessions.current_user_id()
@@ -523,7 +586,7 @@ def _run_interactive(
             if user is None:
                 print("\nNot logged in")
             else:
-                print(f"\nLogged in as {user.name} (user {user.id})")
+                print(f"\nLogged in as {user.name} (@{user.username}, user {user.id})")
 
             print("  1. Browse all media")
             print("  2. Search titles")
@@ -537,6 +600,7 @@ def _run_interactive(
             print(" 10. View notifications")
             print(" 11. Mark a notification as read")
             print(" 12. Watch notifications")
+            print(" 13. View media details")
             print("  A. Account options")
             print("  S. Project status")
             print("  0. Quit")
@@ -577,12 +641,21 @@ def _run_interactive(
                     parser, database_path, poll_interval, service, sessions, list=True
                 )
                 media_id = _read_menu_integer("Media ID: ")
-                rating = _read_menu_rating()
-                comment = input("Comment: ")
-                _run_menu_command(
-                    parser, database_path, poll_interval, service, sessions,
-                    review=[str(media_id), str(rating), comment],
-                )
+                media = service.get_media(media_id)
+                if media is None:
+                    print(f"Media item {media_id} was not found.")
+                    continue
+                print(f"Selected: {media.title} [{media.category}, {media.release_year}]")
+                confirmation = input("Continue with this title? [Y/n]: ").strip().lower()
+                if confirmation in {"", "y", "yes"}:
+                    rating = _read_menu_rating()
+                    comment = input("Comment: ")
+                    _run_menu_command(
+                        parser, database_path, poll_interval, service, sessions,
+                        review=[str(media_id), str(rating), comment],
+                    )
+                elif confirmation not in {"n", "no"}:
+                    print("Enter Y or N; review cancelled.")
             elif choice == "4":
                 file_path = input("CSV file path: ").strip()
                 if file_path:
@@ -635,6 +708,12 @@ def _run_interactive(
                     parser, database_path, poll_interval, service, sessions,
                     watch_notifications=True,
                 )
+            elif choice == "13":
+                media_id = _read_menu_integer("Media ID: ")
+                _run_menu_command(
+                    parser, database_path, poll_interval, service, sessions,
+                    details=media_id,
+                )
             else:
                 print("Choose an option from the menu.")
         except KeyboardInterrupt:
@@ -664,6 +743,7 @@ def _has_operation(args: argparse.Namespace) -> bool:
             args.review is not None,
             args.bulk_review is not None,
             args.reviews is not None,
+            args.details is not None,
             args.user_reviews,
             args.top_rated,
             args.recommend,
@@ -689,7 +769,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run_status(args.database)
         database = Database(args.database)
         service = MediaReviewService(database)
-        sessions = SessionManager(database)
+        sessions = SessionManager(database, args.session_profile)
         if args.interactive or not _has_operation(args):
             return _run_interactive(
                 args.database, service, sessions, args.poll_interval

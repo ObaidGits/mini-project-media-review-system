@@ -14,6 +14,7 @@ class User:
 
     id: int
     name: str
+    username: str
     created_at: str
 
 
@@ -108,6 +109,7 @@ class Review:
     rating: float
     comment: str
     created_at: str
+    user_name: str | None = None
 
 
 @dataclass(frozen=True)

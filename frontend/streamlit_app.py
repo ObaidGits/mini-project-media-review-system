@@ -32,12 +32,32 @@ THEME = """
   --muted: #a4a6ad;
   --gold: #f3b84b;
   --gold-soft: #ffda8c;
+  --primary-color: #f3b84b;
 }
 
 .stApp, [data-testid="stAppViewContainer"] {
   background: var(--page);
   color: var(--text);
   font-family: 'Segoe UI', Arial, sans-serif;
+}
+.stApp { --primary-color: var(--gold); }
+.st-key-global_header {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 1.4rem;
+  padding-bottom: .9rem;
+}
+.st-key-global_header .st-key-header_brand button {
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: -.04em;
+}
+.topbar-tagline {
+  color: var(--muted);
+  font-size: .75rem;
+  margin: -.35rem 0 0 .1rem;
 }
 [data-testid="stHeader"] { background: transparent; }
 [data-testid="stMain"] .block-container {
@@ -63,6 +83,27 @@ h1, h2, h3, [data-testid="stMetricValue"] {
 h1 { color: var(--text); font-weight: 800 !important; }
 h2, h3 { color: var(--text); font-weight: 700 !important; }
 p, label, [data-testid="stCaptionContainer"] { color: var(--muted); }
+a { color: var(--gold-soft); }
+a:hover { color: var(--gold); }
+[data-testid="stRadio"] input { accent-color: var(--gold); }
+[data-testid="stRadioOption"][data-selected="true"] > div > div:first-child {
+  background-color: var(--gold) !important;
+  border-color: var(--gold) !important;
+}
+[data-testid="stRadioOption"][data-selected="true"] p {
+  color: var(--gold-soft);
+}
+[data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {
+  color: var(--muted) !important;
+}
+[data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-checked="true"] {
+  background-color: rgba(243,184,75,.12) !important;
+  border-color: var(--gold) !important;
+  color: var(--gold-soft) !important;
+}
+[data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-checked="true"] p {
+  color: var(--gold-soft) !important;
+}
 [data-testid="stTextInput"] input,
 [data-testid="stNumberInput"] input,
 [data-testid="stTextArea"] textarea {
@@ -79,10 +120,17 @@ p, label, [data-testid="stCaptionContainer"] { color: var(--muted); }
 }
 [data-testid="stButton"] button,
 [data-testid="stFormSubmitButton"] button {
+  background: var(--panel-raised);
+  border: 1px solid #383b43;
+  color: var(--text);
   border-radius: 10px;
   min-height: 2.7rem;
   font-weight: 650;
   transition: transform .16s ease, border-color .16s ease, background .16s ease;
+}
+[data-testid="stButton"] button p,
+[data-testid="stFormSubmitButton"] button p {
+  color: inherit;
 }
 [data-testid="stButton"] button:hover,
 [data-testid="stFormSubmitButton"] button:hover {
@@ -101,11 +149,25 @@ p, label, [data-testid="stCaptionContainer"] { color: var(--muted); }
   border-color: var(--gold-soft);
   color: #17130b;
 }
+[data-testid="stFormSubmitButton"] button[kind="primary"] p,
+[data-testid="stButton"] button[kind="primary"] p {
+  color: #17130b !important;
+}
+[data-testid="stButton"] button:focus-visible,
+[data-testid="stFormSubmitButton"] button:focus-visible,
+[data-testid="stTextInput"] input:focus-visible,
+[data-testid="stTextArea"] textarea:focus-visible {
+  outline: 2px solid var(--gold-soft);
+  outline-offset: 2px;
+}
 [data-testid="stTabs"] [role="tab"] {
   color: var(--muted);
   font-weight: 600;
 }
-[data-testid="stTabs"] [aria-selected="true"] { color: var(--gold-soft); }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+  border-bottom-color: var(--gold) !important;
+  color: var(--gold-soft);
+}
 [data-testid="stAlert"] { border-radius: 12px; }
 
 .brand-lockup {
@@ -300,6 +362,8 @@ p, label, [data-testid="stCaptionContainer"] { color: var(--muted); }
   padding: 1rem 1.1rem;
 }
 .review-score { color: var(--gold-soft); font-weight: 700; }
+.review-author { color: var(--text); font-weight: 700; }
+.review-meta { color: var(--muted); font-size: .78rem; }
 .empty-state {
   background: var(--panel);
   border: 1px dashed rgba(255,255,255,.16);
@@ -312,6 +376,13 @@ p, label, [data-testid="stCaptionContainer"] { color: var(--muted); }
   [data-testid="stMain"] .block-container { padding: 1.2rem 1rem 3rem; }
   .hero-panel { min-height: 215px; padding: 1.45rem; }
   .hero-panel:after { right: -25%; }
+  .st-key-global_header [data-testid="stButton"] button {
+    font-size: .82rem;
+    min-height: 2.25rem;
+    padding-left: .55rem;
+    padding-right: .55rem;
+    white-space: nowrap;
+  }
 }
 </style>
 """
@@ -345,17 +416,157 @@ def api_call(
         return request_api(path, method=method, token=token, **request_options)
     except ApiError as error:
         if error.status_code == 401:
-            st.session_state.pop("access_token", None)
-            st.session_state.pop("user_id", None)
-            st.session_state.pop("user_name", None)
+            clear_login_state()
+        if (
+            error.status_code == 409
+            and method == "POST"
+            and path.startswith("/api/media/")
+            and path.endswith("/reviews")
+        ):
+            st.toast(error.detail, icon=":material/error:")
         st.error(error.detail)
         return None
+
+
+def clear_login_state() -> None:
+    """Remove browser-local account state after logout or an expired token."""
+    for key in ("access_token", "user_id", "user_name", "username"):
+        st.session_state.pop(key, None)
 
 
 def store_login(session: dict[str, Any]) -> None:
     st.session_state["access_token"] = session["access_token"]
     st.session_state["user_id"] = session["user_id"]
     st.session_state["user_name"] = session["name"]
+    st.session_state["username"] = session["username"]
+    st.session_state["show_auth"] = False
+
+
+def navigate_to_page(page: str, notification_id: int | None = None) -> None:
+    """Navigate from a header action and optionally focus one notification."""
+    st.session_state["active_page"] = page
+    st.session_state["show_auth"] = False
+    if notification_id is not None:
+        st.session_state["notification_focus_id"] = notification_id
+    elif page != "Notifications":
+        st.session_state.pop("notification_focus_id", None)
+    if page == "Discover":
+        st.session_state.pop("selected_media_id", None)
+    st.rerun()
+
+
+def choose_auth_mode(mode: str) -> None:
+    """Open the account page in the requested sign-in or sign-up mode."""
+    st.session_state["auth_mode"] = mode
+    st.session_state["show_auth"] = True
+
+
+@st.fragment(run_every="30s")
+def show_header_notifications() -> None:
+    """Refresh unread notifications independently of the rest of the page."""
+    notifications = api_call("/api/me/notifications")
+    if notifications is None:
+        return
+    unread = [item for item in notifications if not item["is_read"]]
+    latest_id = unread[0]["id"] if unread else None
+    if unread:
+        st.html(
+            """
+            <style>
+            @keyframes notification-pulse {
+              0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, .2); }
+              50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, .35); }
+            }
+            .st-key-header_notifications button {
+              animation: notification-pulse 1.6s ease-in-out infinite;
+              background: #991b1b;
+              border-color: #ef4444;
+              color: #fff;
+            }
+            @media (prefers-reduced-motion: reduce) {
+              .st-key-header_notifications button { animation: none; }
+            }
+            </style>
+            """
+        )
+    st.button(
+        f"Notifications · {len(unread)}" if unread else "Notifications",
+        key="header_notifications",
+        icon=":material/notifications_active:" if unread else ":material/notifications:",
+        help=(
+            f"{len(unread)} unread notifications"
+            if unread
+            else "Open your notifications"
+        ),
+        on_click=navigate_to_page,
+        args=("Notifications", latest_id),
+    )
+
+
+def show_header() -> None:
+    """Render global branding and account/notification actions."""
+    with st.container(key="global_header"):
+        brand, actions = st.columns([1.2, 3], vertical_alignment="center")
+        with brand:
+            st.button(
+                "ReelSpot",
+                key="header_brand",
+                icon=":material/movie:",
+                on_click=navigate_to_page,
+                args=("Discover",),
+            )
+            st.markdown('<div class="topbar-tagline">Stories worth sharing</div>',
+                        unsafe_allow_html=True)
+        with actions:
+            with st.container(
+                horizontal=True,
+                horizontal_alignment="right",
+                vertical_alignment="center",
+                gap="small",
+            ):
+                if st.session_state.get("access_token"):
+                    show_header_notifications()
+                    with st.popover(
+                        st.session_state.get("user_name", "Account"),
+                        icon=":material/account_circle:",
+                        key="header_account",
+                    ):
+                        st.caption(
+                            f"@{st.session_state.get('username', '')} · "
+                            f"User {st.session_state.get('user_id', '')}"
+                        )
+                        if st.button(
+                            "Sign out",
+                            key="header_sign_out",
+                            icon=":material/logout:",
+                        ):
+                            api_call("/api/auth/logout", method="POST")
+                            clear_login_state()
+                            st.rerun()
+                else:
+                    st.button(
+                        "Notifications",
+                        key="header_notifications",
+                        icon=":material/notifications:",
+                        help="Sign in to view your notifications",
+                        on_click=choose_auth_mode,
+                        args=("Sign in",),
+                    )
+                    st.button(
+                        "Sign in",
+                        key="header_sign_in",
+                        icon=":material/login:",
+                        on_click=choose_auth_mode,
+                        args=("Sign in",),
+                    )
+                    st.button(
+                        "Sign up",
+                        key="header_sign_up",
+                        type="primary",
+                        icon=":material/person_add:",
+                        on_click=choose_auth_mode,
+                        args=("Sign up",),
+                    )
 
 
 def section_heading(title: str, subtitle: str | None = None) -> None:
@@ -404,39 +615,31 @@ def poster_card(item: dict[str, Any], rank: int | None = None) -> str:
 
 
 def show_sidebar() -> str:
-    st.sidebar.markdown(
-        '<div class="brand-lockup"><span class="brand-icon">▶</span> ReelSpot</div>',
-        unsafe_allow_html=True,
-    )
-    st.sidebar.markdown(
-        '<p class="eyebrow" style="margin-left:.5rem">YOUR CINEMA GUIDE</p>',
-        unsafe_allow_html=True,
-    )
     pages = ["Discover", "Top rated"]
     if st.session_state.get("access_token"):
-        pages.append("My space")
-        st.sidebar.markdown("---")
-        st.sidebar.markdown(
-            f"Signed in as **{html.escape(st.session_state.get('user_name', 'User'))}**"
+        pages.extend(
+            [
+                "My space",
+                "Recommended for you",
+                "My reviews",
+                "Notifications",
+            ]
         )
-        if st.sidebar.button("Log out", use_container_width=True):
-            api_call("/api/auth/logout", method="POST")
-            for key in ("access_token", "user_id", "user_name"):
-                st.session_state.pop(key, None)
-            st.rerun()
-    else:
-        pages.append("Log in")
+    st.sidebar.markdown("### ReelSpot")
+    st.sidebar.caption("Discover titles and manage your space.")
+    if st.session_state.get("access_token"):
+        st.sidebar.markdown(
+            f"Signed in as **{html.escape(st.session_state.get('user_name', 'User'))} "
+            f"(@{html.escape(st.session_state.get('username', ''))})**"
+        )
     st.sidebar.markdown("---")
     if st.session_state.get("active_page") not in pages:
         st.session_state["active_page"] = pages[0]
     page = st.sidebar.radio(
-        "EXPLORE",
+        "Navigate",
         pages,
-        label_visibility="visible",
         key="active_page",
     )
-    st.sidebar.markdown("---")
-    st.sidebar.caption("Find a story for tonight.")
     return page
 
 
@@ -454,50 +657,96 @@ def show_hero(media_count: int) -> None:
 
 
 def show_authentication() -> None:
+    st.button(
+        "Back to browsing",
+        key="back_from_auth",
+        icon=":material/arrow_back:",
+        on_click=navigate_to_page,
+        args=("Discover",),
+    )
+    mode = st.segmented_control(
+        "Account action",
+        ["Sign in", "Sign up"],
+        key="auth_mode",
+        label_visibility="collapsed",
+        width="content",
+    )
     st.markdown(
         '<div class="eyebrow">WELCOME TO REELSPOT</div>'
-        '<h1 style="margin:.45rem 0 .3rem">Your seat is waiting.</h1>'
-        '<p>Sign in to save favorites, share reviews and get recommendations.</p>',
+        f'<h1 style="margin:.45rem 0 .3rem">'
+        f'{"Your seat is waiting." if mode == "Sign in" else "Join the conversation."}'
+        "</h1>"
+        f'<p>{"Sign in to save favorites, share reviews and get recommendations." if mode == "Sign in" else "Create an account to review titles and follow your favorites."}</p>',
         unsafe_allow_html=True,
     )
     _, form_column, _ = st.columns([1, 1.35, 1])
     with form_column:
         with st.container(border=True):
-            login_tab, register_tab = st.tabs(["Sign in", "Create account"])
-            with login_tab:
+            if mode == "Sign in":
                 with st.form("login_form"):
-                    user_id = st.number_input("User ID", min_value=1, step=1)
-                    password = st.text_input("Password", type="password")
+                    identifier = st.text_input(
+                        "User ID or username", required=True
+                    )
+                    password = st.text_input(
+                        "Password", type="password", required=True
+                    )
                     submitted = st.form_submit_button(
-                        "Sign in", type="primary", use_container_width=True
+                        "Sign in",
+                        type="primary",
+                        width="stretch",
+                        icon=":material/login:",
                     )
                 if submitted:
+                    login_identity = (
+                        {"user_id": int(identifier)}
+                        if identifier.isascii() and identifier.isdigit()
+                        else {"username": identifier}
+                    )
                     session = api_call(
                         "/api/auth/login",
                         method="POST",
                         authenticated=False,
-                        json={"user_id": int(user_id), "password": password},
+                        json={**login_identity, "password": password},
                     )
                     if session:
                         store_login(session)
+                        st.toast("Welcome back.", icon=":material/check_circle:")
                         st.rerun()
-            with register_tab:
+            elif mode == "Sign up":
                 with st.form("register_form"):
-                    name = st.text_input("Name")
-                    new_password = st.text_input("Password", type="password")
+                    name = st.text_input("Display name", required=True, max_chars=100)
+                    username = st.text_input(
+                        "Username",
+                        help="3-32 characters; start with a letter.",
+                        required=True,
+                        max_chars=32,
+                    )
+                    new_password = st.text_input(
+                        "Password", type="password", required=True, max_chars=1024
+                    )
                     submitted = st.form_submit_button(
-                        "Create account", type="primary", use_container_width=True
+                        "Create account",
+                        type="primary",
+                        width="stretch",
+                        icon=":material/person_add:",
                     )
                 if submitted:
                     session = api_call(
                         "/api/auth/register",
                         method="POST",
                         authenticated=False,
-                        json={"name": name, "password": new_password},
+                        json={
+                            "name": name,
+                            "username": username,
+                            "password": new_password,
+                        },
                     )
                     if session:
                         store_login(session)
-                        st.success(f"Account ready. Your user ID is {session['user_id']}.")
+                        st.toast(
+                            f"Account ready: @{session['username']}.",
+                            icon=":material/check_circle:",
+                        )
                         st.rerun()
 
 
@@ -547,30 +796,56 @@ def show_media_detail(media_id: int) -> None:
                         if result["added"]
                         else "Already in your favorites."
                     )
-            with st.form(f"review-{media_id}"):
-                rating_value = st.number_input(
-                    "Your rating",
-                    min_value=1.0,
-                    max_value=5.0,
-                    value=5.0,
-                    step=0.1,
-                    format="%.1f",
+            rating_key = f"review-rating-{media_id}"
+            comment_key = f"review-comment-{media_id}"
+            reset_key = f"reset-review-form-{media_id}"
+            if st.session_state.pop(reset_key, False):
+                st.session_state[rating_key] = None
+                st.session_state[comment_key] = ""
+            st.markdown("**Your rating**")
+            selected_star = st.feedback("stars", key=rating_key)
+            if selected_star is None:
+                st.caption("Choose a rating from 1 to 5 stars.")
+            else:
+                selected_rating = selected_star + 1
+                filled_stars = "★" * selected_rating
+                empty_stars = "☆" * (5 - selected_rating)
+                st.markdown(
+                    f":orange[{filled_stars}]:gray[{empty_stars}] "
+                    f":small[{selected_rating}/5]"
                 )
-                comment = st.text_area(
-                    "Your review",
-                    placeholder="What did you think?",
-                    max_chars=2000,
-                )
-                submitted = st.form_submit_button("Post review", type="primary")
+            comment = st.text_area(
+                "Your review",
+                placeholder="What did you think?",
+                max_chars=2000,
+                key=comment_key,
+            )
+            submitted = st.button(
+                "Post review",
+                key=f"post-review-{media_id}",
+                type="primary",
+                icon=":material/rate_review:",
+            )
             if submitted:
-                review = api_call(
-                    f"/api/media/{media_id}/reviews",
-                    method="POST",
-                    json={"rating": rating_value, "comment": comment},
-                )
-                if review:
-                    st.success("Your review is live.")
-                    st.rerun()
+                if selected_star is None:
+                    st.error("Choose a star rating before submitting.")
+                    st.toast(
+                        "A rating is required to post a review.",
+                        icon=":material/error:",
+                    )
+                else:
+                    review = api_call(
+                        f"/api/media/{media_id}/reviews",
+                        method="POST",
+                        json={
+                            "rating": float(selected_star + 1),
+                            "comment": comment,
+                        },
+                    )
+                    if review is not None:
+                        st.session_state[reset_key] = True
+                        st.toast("Your review is live.", icon=":material/check_circle:")
+                        st.rerun()
         else:
             st.info("Sign in to rate, review and save this title.")
 
@@ -584,12 +859,14 @@ def show_media_detail(media_id: int) -> None:
         )
     for review in reviews:
         comment = html.escape(str(review["comment"]))
+        reviewer = html.escape(str(review.get("user_name") or "Member"))
         st.markdown(
             '<div class="review-card">'
             f'<div class="review-score">★ {review["rating"]:.1f} / 5</div>'
             f"<p>{comment or 'No written comment.'}</p>"
-            f'<small>Member {review["user_id"]} · '
-            f'{format_timestamp(review["created_at"])}</small></div>',
+            f'<span class="review-author">{reviewer}</span>'
+            f'<div class="review-meta">{format_timestamp(review["created_at"])}</div>'
+            "</div>",
             unsafe_allow_html=True,
         )
 
@@ -653,7 +930,7 @@ def show_discover() -> None:
                 if st.button(
                     "Details & reviews",
                     key=f"open-media-{item['id']}",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state["selected_media_id"] = item["id"]
                     st.rerun()
@@ -687,90 +964,170 @@ def show_top_rated() -> None:
                 if st.button(
                     "Details & reviews",
                     key=f"top-media-{item['id']}",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state["selected_media_id"] = item["id"]
                     st.session_state["navigate_to_discover"] = True
                     st.rerun()
 
 
-def show_personal_pages() -> None:
-    st.markdown(
-        '<div class="eyebrow">YOUR REELSPOT</div>'
-        '<h1 style="margin:.4rem 0">Your media space.</h1>'
-        '<p>Keep track of what you love and find what to watch next.</p>',
-        unsafe_allow_html=True,
-    )
-    recommendations_tab, reviews_tab, notifications_tab = st.tabs(
-        ["For you", "Your reviews", "Notifications"]
-    )
+def show_personal_pages(page: str) -> None:
+    if page == "My space":
+        st.markdown(
+            '<div class="eyebrow">YOUR REELSPOT</div>'
+            '<h1 style="margin:.4rem 0">My space.</h1>'
+            '<p>Your reviews, recommendations and activity in one place.</p>',
+            unsafe_allow_html=True,
+        )
+        recommendation, reviews, notifications = st.columns(3)
+        with recommendation:
+            if st.button(
+                "Recommended For You",
+                key="space_recommendations",
+                width="stretch",
+            ):
+                navigate_to_page("Recommended for you")
+            st.caption("Discover picks shaped by your reviews.")
+        with reviews:
+            if st.button(
+                "My reviews",
+                key="space_reviews",
+                width="stretch",
+            ):
+                navigate_to_page("My reviews")
+            st.caption("Review and revisit your contributions.")
+        with notifications:
+            if st.button(
+                "Notifications",
+                key="space_notifications",
+                width="stretch",
+            ):
+                navigate_to_page("Notifications")
+            st.caption("See updates about titles you follow.")
+        return
 
-    with recommendations_tab:
+    if page == "Recommended for you":
+        st.markdown(
+            '<div class="eyebrow">BASED ON YOUR TASTE</div>'
+            '<h1 style="margin:.4rem 0">Recommended For You</h1>'
+            '<p>Discover titles selected from your review history.</p>',
+            unsafe_allow_html=True,
+        )
         items = api_call("/api/me/recommendations")
-        if items is not None:
-            if not items:
+        if items is None:
+            return
+        if not items:
+            st.markdown(
+                '<div class="empty-state">Rate a few titles and we’ll help '
+                'you find your next favorite.</div>',
+                unsafe_allow_html=True,
+            )
+            return
+        for start in range(0, len(items), 3):
+            columns = st.columns(3, gap="large")
+            for column, item in zip(columns, items[start : start + 3]):
+                with column:
+                    st.markdown(poster_card(item), unsafe_allow_html=True)
+                    if st.button(
+                        "Details & reviews",
+                        key=f"recommendation-media-{item['id']}",
+                        width="stretch",
+                    ):
+                        st.session_state["selected_media_id"] = item["id"]
+                        st.session_state["active_page"] = "Discover"
+                        st.rerun()
+        return
+
+    if page == "My reviews":
+        st.markdown(
+            '<div class="eyebrow">YOUR CONTRIBUTIONS</div>'
+            '<h1 style="margin:.4rem 0">My reviews</h1>'
+            '<p>Everything you have shared with the community.</p>',
+            unsafe_allow_html=True,
+        )
+        reviews = api_call("/api/me/reviews")
+        if reviews is None:
+            return
+        if not reviews:
+            st.info("You haven't written any reviews yet.")
+        for review in reviews:
+            with st.container(border=True):
                 st.markdown(
-                    '<div class="empty-state">Rate a few titles and we’ll help '
-                    'you find your next favorite.</div>',
+                    f'<span class="review-score">★ {review["rating"]:.1f} / 5'
+                    "</span>",
                     unsafe_allow_html=True,
                 )
-            for item in items:
-                st.markdown(poster_card(item), unsafe_allow_html=True)
+                st.write(review["comment"] or "No written comment.")
+                st.caption(
+                    f"Media {review['media_id']} · "
+                    f"{format_timestamp(review['created_at'])}"
+                )
+        return
 
-    with reviews_tab:
-        reviews = api_call("/api/me/reviews")
-        if reviews is not None:
-            if not reviews:
-                st.info("You haven't written any reviews yet.")
-            for review in reviews:
-                with st.container(border=True):
-                    st.markdown(
-                        f'<span class="review-score">★ {review["rating"]:.1f} / 5'
-                        "</span>",
-                        unsafe_allow_html=True,
-                    )
-                    st.write(review["comment"] or "No written comment.")
-                    st.caption(
-                        f"Media {review['media_id']} · "
-                        f"{format_timestamp(review['created_at'])}"
-                    )
-
-    with notifications_tab:
+    if page == "Notifications":
+        st.markdown(
+            '<div class="eyebrow">YOUR ACTIVITY</div>'
+            '<h1 style="margin:.4rem 0">Notifications</h1>'
+            '<p>Updates about titles you follow.</p>',
+            unsafe_allow_html=True,
+        )
         notifications = api_call("/api/me/notifications")
-        if notifications is not None:
-            unread = sum(not item["is_read"] for item in notifications)
-            st.caption(f"{unread} unread")
-            if not notifications:
-                st.info("You're all caught up. New activity will show here.")
-            for notification in notifications:
-                with st.container(border=True):
-                    st.markdown(f"**{notification.get('message', 'New activity')}**")
-                    st.caption(format_timestamp(notification["created_at"]))
-                    if not notification["is_read"] and st.button(
-                        "Mark as read", key=f"notification-{notification['id']}"
-                    ):
-                        updated = api_call(
-                            f"/api/me/notifications/{notification['id']}/read",
-                            method="POST",
-                        )
-                        if updated:
-                            st.rerun()
+        if notifications is None:
+            return
+        focus_id = st.session_state.pop("notification_focus_id", None)
+        focused = next(
+            (item for item in notifications if item["id"] == focus_id),
+            None,
+        )
+        if focused is not None:
+            notifications = [focused] + [
+                item for item in notifications if item["id"] != focus_id
+            ]
+            st.info("Latest unread notification")
+        unread = sum(not item["is_read"] for item in notifications)
+        st.caption(f"{unread} unread")
+        if not notifications:
+            st.info("You're all caught up. New activity will show here.")
+        for notification in notifications:
+            with st.container(border=True):
+                if notification["id"] == focus_id:
+                    st.markdown("**Latest unread**")
+                st.markdown(f"**{notification.get('message', 'New activity')}**")
+                st.caption(format_timestamp(notification["created_at"]))
+                if not notification["is_read"] and st.button(
+                    "Mark as read", key=f"notification-{notification['id']}"
+                ):
+                    updated = api_call(
+                        f"/api/me/notifications/{notification['id']}/read",
+                        method="POST",
+                    )
+                    if updated:
+                        st.rerun()
 
 
 def main() -> None:
     apply_theme()
     if st.session_state.pop("navigate_to_discover", False):
         st.session_state["active_page"] = "Discover"
+    show_header()
+    if st.session_state.get("show_auth"):
+        show_authentication()
+        return
     page = show_sidebar()
 
     if page == "Discover":
         show_discover()
     elif page == "Top rated":
         show_top_rated()
-    elif page == "My space":
-        show_personal_pages()
+    elif page in {
+        "My space",
+        "Recommended for you",
+        "My reviews",
+        "Notifications",
+    } and st.session_state.get("access_token"):
+        show_personal_pages(page)
     else:
-        show_authentication()
+        show_discover()
 
 
 if __name__ == "__main__":
